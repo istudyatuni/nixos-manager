@@ -9,6 +9,9 @@ use iced::{
 
 use crate::ui::style::inputs;
 
+mod centered;
+pub use centered::centered;
+
 pub fn view<'a, Message: Clone + 'a>(
     content: &'a Content,
     font: Font,

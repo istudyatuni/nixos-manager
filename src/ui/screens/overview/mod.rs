@@ -11,7 +11,7 @@ use crate::{
     i18n::I18n,
     rebuild,
     ui::{
-        components::{checkbox, icon, menu, popup},
+        components::{checkbox, icon, menu, popup, selectable_text},
         style::{buttons, colors, containers, spacing},
     },
 };
@@ -402,13 +402,9 @@ fn download_status<'a>(
 ) -> Option<Element<'a, Message>> {
     let (key, color, _) = download_status_parts(download)?;
     let status = if matches!(download, DownloadStatus::Finished(Err(_))) {
-        selection::view(
-            &state.download_error,
-            selection::Target::DownloadError,
-            Font::DEFAULT,
-            14,
-            color,
-        )
+        selectable_text::centered(&state.download_error, Font::DEFAULT, 14, color, |action| {
+            Message::SelectText(selection::Target::DownloadError, action)
+        })
     } else {
         text(i18n.text(key))
             .size(14)
@@ -420,12 +416,12 @@ fn download_status<'a>(
     if !state.download_detail.is_empty() {
         content = content.push(
             container(
-                scrollable(selection::view(
+                scrollable(selectable_text::centered(
                     &state.download_detail,
-                    selection::Target::DownloadDetail,
                     Font::MONOSPACE,
                     13,
                     colors::TEXT,
+                    |action| Message::SelectText(selection::Target::DownloadDetail, action),
                 ))
                 .height(Shrink),
             )
