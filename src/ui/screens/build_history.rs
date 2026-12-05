@@ -44,6 +44,7 @@ pub enum TextTarget {
 #[derive(Clone, Copy)]
 pub enum DetailText {
     Path,
+    KernelVersion,
     Entry(usize),
 }
 
@@ -390,7 +391,7 @@ fn list<'a>(
 #[derive(Clone, Default)]
 struct TargetDetails {
     path: Content,
-    kernel_version: Option<String>,
+    kernel_version: Option<Content>,
     entries: Vec<EntryDetails>,
     booted: bool,
     profile_selected: bool,
@@ -418,7 +419,11 @@ impl TargetDetails {
         });
         Self {
             path: Content::with_text(&target.store_path.to_string_lossy()),
-            kernel_version: target.kernel_version.clone(),
+            kernel_version: target.kernel_version.as_deref().map(|version| {
+                let mut args = FluentArgs::new();
+                args.set("version", version);
+                Content::with_text(&i18n.with_args("history-kernel-version", &args))
+            }),
             entries: generations.chain(builds).collect(),
             booted: system.booted,
             profile_selected: system.profile_selected,
@@ -428,6 +433,7 @@ impl TargetDetails {
     fn text_mut(&mut self, field: DetailText) -> Option<&mut Content> {
         match field {
             DetailText::Path => Some(&mut self.path),
+            DetailText::KernelVersion => self.kernel_version.as_mut(),
             DetailText::Entry(index) => self.entries.get_mut(index).map(|entry| &mut entry.label),
         }
     }
@@ -447,13 +453,13 @@ impl TargetDetails {
         let heading = row![path, activation].align_y(Center).spacing(spacing::MD);
         let mut details = column![heading].spacing(spacing::SM).width(Fill);
         if let Some(version) = &self.kernel_version {
-            let mut args = FluentArgs::new();
-            args.set("version", version.as_str());
-            details = details.push(
-                text(i18n.with_args("history-kernel-version", &args))
-                    .size(13)
-                    .color(colors::TEXT_MUTED),
-            );
+            details = details.push(selectable_text::view(
+                version,
+                Font::DEFAULT,
+                13,
+                colors::TEXT_MUTED,
+                move |action| Message::SelectText(text_target(DetailText::KernelVersion), action),
+            ));
         }
         if active || self.booted {
             let statuses = row![

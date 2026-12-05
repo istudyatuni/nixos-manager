@@ -123,15 +123,21 @@ async fn build_history_menu_requires_a_repository_and_shows_system_configuration
     let _ = app.update(Message::HistoryLoaded(app.history_generation, snapshot));
 
     app.set_language(LanguagePreference::Russian);
+    let Screen::BuildHistory(state) = &mut app.screen else {
+        unreachable!()
+    };
+    let selection = build_history::Message::SelectText(
+        build_history::TextTarget::Group(0, build_history::DetailText::KernelVersion),
+        iced::widget::text_editor::Action::SelectAll,
+    );
+    assert!(
+        matches!(state.update(selection, app.history.as_ref(), true, true),
+            build_history::Action::CopyPrimary(label) if label.contains("Ядро Linux") && label.contains("6.1.2")
+        )
+    );
     let compact = Size::new(560.0 / 1.5, 420.0 / 1.5);
     let mut view = app.view();
     let labels = layout(&mut view, &renderer, compact).2;
-    assert!(
-        labels
-            .text
-            .iter()
-            .any(|(label, _)| label.contains("Ядро Linux") && label.contains("6.1.2"))
-    );
     let (viewport, _) = labels.scroll_viewport.expect("scrollable build history");
     let last_generation = labels.focusables.last().expect("selectable generation");
     assert!(last_generation.y > viewport.y + viewport.height);
@@ -170,7 +176,7 @@ async fn build_history_menu_requires_a_repository_and_shows_system_configuration
     help_icon(&labels, "активна");
     help_icon(&labels, "системный профиль");
     help_icon(&labels, "загружена");
-    assert!(profile.y + profile.height <= labels.focusables[1].y);
+    assert!(profile.y + profile.height <= labels.focusables[2].y);
 
     let (mut tree, node, labels) = layout(&mut view, &renderer, size);
     let widget = view.as_widget_mut();
@@ -346,7 +352,7 @@ async fn build_history_copies_paths_generations_and_build_details() {
         .format("%-m/%-d/%Y, %-I:%M:%S %p")
         .to_string();
     snapshot.targets.push(history::Target {
-        kernel_version: None,
+        kernel_version: Some("6.1.2".into()),
         store_path: store_path.into(),
         builds: vec![build],
         system: SystemTarget {
@@ -360,7 +366,7 @@ async fn build_history_copies_paths_generations_and_build_details() {
     let _ = app.update(Message::HistoryLoaded(app.history_generation, snapshot));
 
     let (mut tree, _, labels) = layout(&mut app.view(), &renderer, size);
-    assert_eq!(labels.focusables.len(), 4);
+    assert_eq!(labels.focusables.len(), 5);
     let profile = app.i18n.text("history-system-profile");
     assert_eq!(
         labels
@@ -373,8 +379,8 @@ async fn build_history_copies_paths_generations_and_build_details() {
     let profile = labels.bounds(&profile);
     let active = labels.bounds(&app.i18n.text("history-active"));
     assert!((profile.x - active.x).abs() < 1.0);
-    assert!(profile.x < labels.focusables[1].x);
-    assert!(profile.y < labels.focusables[1].y);
+    assert!(profile.x < labels.focusables[2].x);
+    assert!(profile.y < labels.focusables[2].y);
     let shortcut = |key: &'static str, code| {
         Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Character(key.into()),
@@ -389,6 +395,7 @@ async fn build_history_copies_paths_generations_and_build_details() {
 
     for (index, fragments) in [
         vec![store_path],
+        vec!["Linux kernel", "6.1.2"],
         vec!["generation", "3", &created_at],
         vec!["generation", "2"],
         vec![&built_at, "main", &revision[..8]],
