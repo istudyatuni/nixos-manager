@@ -42,7 +42,11 @@ pub fn menu_item(_theme: &Theme, status: button::Status) -> button::Style {
     button::Style {
         background: selected.then_some(colors::BORDER_MUTED.into()),
         border: iced::Border::default().rounded(radius::CONTROL),
-        text_color: colors::TEXT,
+        text_color: if status == button::Status::Disabled {
+            colors::TEXT_MUTED
+        } else {
+            colors::TEXT
+        },
         ..button::Style::default()
     }
 }

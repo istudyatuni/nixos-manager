@@ -86,6 +86,7 @@ async fn build_history_menu_requires_a_repository_and_shows_system_configuration
         overlay.operate(layout, &renderer, &mut labels);
         let item = labels.bounds("Build History");
         assert!(item.y >= trigger.y + trigger.height);
+        assert!(labels.bounds("Store Cleanup").y >= item.y + item.height);
         for event in &click {
             overlay.update(
                 event,

@@ -5,6 +5,7 @@ mod config;
 mod git;
 mod i18n;
 mod rebuild;
+mod store_clean;
 mod ui;
 
 use app::App;

@@ -1,0 +1,13 @@
+store-clean-title = Store Cleanup
+store-clean-description = Remove unused data from /nix/store.
+store-clean-hint = To free up space used by old NixOS generations, remove them in Build History first, then run cleanup.
+store-clean-cancel = Cancel
+store-clean-start = Clean
+store-clean-running = Cleaning the store…
+store-clean-interrupting = Interrupting cleanup…
+store-clean-interrupt-failed = Could not interrupt cleanup. Try again.
+store-clean-freed = Freed { $amount }.
+store-clean-empty = Nothing to clean.
+store-clean-completed = Cleanup complete.
+store-clean-interrupted = Cleanup interrupted.
+store-clean-failed = Could not clean the store. See the logs for details.

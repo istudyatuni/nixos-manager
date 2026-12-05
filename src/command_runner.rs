@@ -174,8 +174,8 @@ impl CommandRunner {
         let mut err = Vec::new();
         let (status, _, _) = tokio::try_join!(
             child.wait(),
-            self.read_output(&mut stdout, Some(&mut out), None),
-            self.read_output(&mut stderr, Some(&mut err), None),
+            self.read_output(&mut stdout, Some(&mut out), None, |_| {}),
+            self.read_output(&mut stderr, Some(&mut err), None, |_| {}),
         )
         .map_err(OutputError::Wait)?;
         Ok(Output {
@@ -224,7 +224,7 @@ impl CommandRunner {
         interrupt: &mut mpsc::Receiver<()>,
         mut interrupt_failed: impl FnMut() -> F + Send,
     ) -> Result<bool, RunError> {
-        let read = self.read_output(&mut process.output, None, Some(marker));
+        let read = self.read_output(&mut process.output, None, Some(marker), |_| {});
         tokio::pin!(read);
         loop {
             tokio::select! {
@@ -253,7 +253,18 @@ impl CommandRunner {
         &self,
         process: RunningCommand,
         interrupt: &mut mpsc::Receiver<()>,
+        interrupt_failed: impl FnMut() -> F + Send,
+    ) -> Result<ExitStatus, RunError> {
+        self.finish_with_output(process, interrupt, interrupt_failed, |_| {})
+            .await
+    }
+
+    pub async fn finish_with_output<F: Future<Output = ()> + Send>(
+        &self,
+        process: RunningCommand,
+        interrupt: &mut mpsc::Receiver<()>,
         mut interrupt_failed: impl FnMut() -> F + Send,
+        on_line: impl FnMut(&[u8]) + Send,
     ) -> Result<ExitStatus, RunError> {
         let RunningCommand {
             mut terminal,
@@ -277,7 +288,7 @@ impl CommandRunner {
             }
         };
         let read = async {
-            if let Err(error) = self.read_output(&mut output, None, None).await {
+            if let Err(error) = self.read_output(&mut output, None, None, on_line).await {
                 self.log(self.redact(&error.to_string())).await;
             }
         };
@@ -307,6 +318,7 @@ impl CommandRunner {
         reader: &mut BufReader<impl AsyncRead + Unpin>,
         mut capture: Option<&mut Vec<u8>>,
         marker: Option<&[u8]>,
+        mut on_line: impl FnMut(&[u8]) + Send,
     ) -> io::Result<bool> {
         let mut line = Vec::new();
         let mut after_cr = false;
@@ -332,12 +344,14 @@ impl CommandRunner {
                 if marker == Some(line.as_slice()) {
                     return Ok(true);
                 }
+                on_line(&line);
                 self.log_output_line(&line).await;
                 line.clear();
             }
             after_cr = ending == Some(b'\r');
         }
         if !line.is_empty() {
+            on_line(&line);
             self.log_output_line(&line).await;
         }
         Ok(false)

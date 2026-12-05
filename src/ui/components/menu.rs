@@ -19,7 +19,7 @@ const ITEM_PADDING: Padding = Padding {
 };
 
 pub fn panel<'a, Message: Clone + 'a, const N: usize>(
-    options: [(String, Message); N],
+    options: [(String, Option<Message>); N],
 ) -> Element<'a, Message> {
     let label_width = options
         .iter()
@@ -49,7 +49,7 @@ pub fn panel<'a, Message: Clone + 'a, const N: usize>(
         .width(Fill)
         .padding(ITEM_PADDING)
         .style(buttons::menu_item)
-        .on_press(message)
+        .on_press_maybe(message)
         .into()
     }))
     .width(label_width.ceil() + ITEM_PADDING.x());

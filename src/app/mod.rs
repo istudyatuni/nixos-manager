@@ -13,14 +13,19 @@ use crate::{
     git,
     i18n::I18n,
     rebuild::{self, history::Snapshot},
+    store_clean::Outcome,
     ui::{
-        screens::{Screen, build_history, cache_settings, overview, settings as settings_screen},
+        screens::{
+            Screen, build_history, cache_settings, overview, settings as settings_screen,
+            store_clean,
+        },
         style,
     },
 };
 
 mod build;
 mod cache;
+mod cleanup;
 mod history;
 mod repository;
 mod settings;
@@ -51,6 +56,7 @@ pub struct App {
     history_generation: u64,
     history_refreshing: bool,
     rebuild_interrupt: Option<mpsc::Sender<()>>,
+    store_clean: store_clean::State,
     pending_close: Option<window::Id>,
     overview: overview::State,
     commands: CommandRunner,
@@ -66,6 +72,9 @@ pub enum Message {
     OpenSettings,
     OpenCacheSettings,
     BuildHistory(build_history::Message),
+    StoreClean(store_clean::Message),
+    StoreCleanFinished(Outcome),
+    StoreCleanInterruptFailed,
     HistoryLoaded(u64, Snapshot),
     HistoryRemoved(Result<(), rebuild::Error>),
     Overview(overview::Message),
@@ -116,6 +125,7 @@ impl App {
             history_generation: 0,
             history_refreshing: false,
             rebuild_interrupt: None,
+            store_clean: store_clean::State::default(),
             pending_close: None,
             overview: overview::State::default(),
             commands: CommandRunner::new(journal),
@@ -186,7 +196,10 @@ impl App {
 
     pub fn scale_factor(&self) -> f32 {
         let scale = match &self.screen {
-            Screen::Overview | Screen::CacheSettings(_) | Screen::BuildHistory(_) => self
+            Screen::Overview
+            | Screen::StoreClean
+            | Screen::CacheSettings(_)
+            | Screen::BuildHistory(_) => self
                 .config
                 .as_ref()
                 .map_or(DEFAULT_UI_SCALE, |config| config.ui_scale),
@@ -202,6 +215,7 @@ impl App {
         if self.settings_menu_open
             || self.overview.actions_menu_open
             || history
+            || matches!(self.screen, Screen::StoreClean)
             || cache
             || matches!(&self.screen, Screen::Settings(state) if !state.saving())
         {
@@ -239,13 +253,13 @@ impl App {
                 return self.finish_pending_close();
             }
             Message::OpenSettingsMenu
-                if !self.loading && matches!(self.screen, Screen::Overview) =>
+                if self.settings_available() && matches!(self.screen, Screen::Overview) =>
             {
                 self.overview.actions_menu_open = false;
                 self.settings_menu_open = true;
             }
             Message::Overview(overview::Message::OpenActionsMenu)
-                if !self.loading && !self.is_busy() && matches!(self.screen, Screen::Overview) =>
+                if self.actions_available() && matches!(self.screen, Screen::Overview) =>
             {
                 self.settings_menu_open = false;
                 self.overview.actions_menu_open = true;
@@ -261,13 +275,37 @@ impl App {
                 self.screen = Screen::BuildHistory(build_history::State::default());
                 return self.refresh_history();
             }
+            Message::Overview(overview::Message::OpenStoreClean)
+                if self.actions_available() && matches!(self.screen, Screen::Overview) =>
+            {
+                self.settings_menu_open = false;
+                self.overview.actions_menu_open = false;
+                self.screen = Screen::StoreClean;
+            }
+            Message::StoreClean(message) => return self.update_store_clean(message),
+            Message::StoreCleanInterruptFailed => {
+                if let store_clean::State::Running { cancellation, .. } = &mut self.store_clean {
+                    *cancellation = store_clean::Cancellation::Failed;
+                    self.pending_close = None;
+                }
+            }
+            Message::StoreCleanFinished(outcome) => {
+                if matches!(
+                    outcome,
+                    Outcome::Freed(_) | Outcome::Empty | Outcome::Completed
+                ) {
+                    self.overview.journal_expanded = false;
+                }
+                self.store_clean = store_clean::State::Finished(outcome);
+                return self.finish_pending_close();
+            }
             Message::BuildHistory(message) => return self.update_history(message),
             Message::HistoryLoaded(generation, snapshot) => {
                 self.history_loaded(generation, snapshot)
             }
             Message::HistoryRemoved(result) => return self.history_removed(result),
             Message::OpenCacheSettings
-                if !self.loading && matches!(self.screen, Screen::Overview) =>
+                if self.settings_available() && matches!(self.screen, Screen::Overview) =>
             {
                 self.settings_menu_open = false;
                 self.overview.actions_menu_open = false;
@@ -276,7 +314,9 @@ impl App {
                     attic::available(env::var_os("PATH").as_deref()),
                 )));
             }
-            Message::OpenSettings if !self.loading && matches!(self.screen, Screen::Overview) => {
+            Message::OpenSettings
+                if self.settings_available() && matches!(self.screen, Screen::Overview) =>
+            {
                 self.settings_menu_open = false;
                 self.overview.actions_menu_open = false;
                 self.screen = Screen::Settings(Box::new(settings_screen::State::new(
@@ -356,6 +396,7 @@ impl App {
                     self.settings_menu_open = false;
                     self.overview.actions_menu_open = false;
                 }
+                Screen::StoreClean => self.screen = Screen::Overview,
                 Screen::BuildHistory(_) => {
                     return self.update_history(build_history::Message::Dismiss);
                 }
@@ -369,7 +410,7 @@ impl App {
             Message::FocusDialogInput(reverse) => {
                 if matches!(&self.screen, Screen::Settings(state) if !state.saving())
                     || matches!(&self.screen, Screen::CacheSettings(state) if !state.busy())
-                    || matches!(self.screen, Screen::BuildHistory(_))
+                    || matches!(self.screen, Screen::BuildHistory(_) | Screen::StoreClean)
                 {
                     return if reverse {
                         operation::focus_previous()
@@ -389,13 +430,23 @@ impl App {
             | Message::OpenSettings
             | Message::OpenCacheSettings
             | Message::Overview(overview::Message::OpenActionsMenu)
+            | Message::Overview(overview::Message::OpenStoreClean)
             | Message::Overview(overview::Message::OpenBuildHistory) => {}
         }
         Task::none()
     }
 
+    fn actions_available(&self) -> bool {
+        !self.loading && (!self.is_busy() || self.store_clean.running())
+    }
+
+    fn settings_available(&self) -> bool {
+        !self.loading && !self.store_clean.running()
+    }
+
     fn is_busy(&self) -> bool {
-        self.download.is_running()
+        self.store_clean.running()
+            || self.download.is_running()
             || self.rebuild.as_ref().is_some_and(rebuild::Run::is_running)
             || matches!(&self.screen, Screen::BuildHistory(state) if state.removing())
     }
@@ -408,6 +459,10 @@ impl App {
             return Task::none();
         }
         if matches!(&self.screen, Screen::BuildHistory(state) if state.removing()) {
+            return Task::none();
+        }
+        if self.store_clean.running() {
+            self.store_clean.interrupt();
             return Task::none();
         }
         if self.rebuild.as_ref().is_some_and(rebuild::Run::is_running) {

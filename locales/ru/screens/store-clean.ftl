@@ -1,0 +1,13 @@
+store-clean-title = Очистка хранилища
+store-clean-description = Удаление неиспользуемых данных из /nix/store.
+store-clean-hint = Чтобы освободить место от старых поколений NixOS, сначала удалите их в «Истории сборок», затем запустите очистку.
+store-clean-cancel = Отменить
+store-clean-start = Очистить
+store-clean-running = Идёт очистка…
+store-clean-interrupting = Прерывание очистки…
+store-clean-interrupt-failed = Не удалось прервать очистку. Попробуйте ещё раз.
+store-clean-freed = Освобождено { $amount }.
+store-clean-empty = Очищать нечего.
+store-clean-completed = Очистка завершена.
+store-clean-interrupted = Очистка прервана.
+store-clean-failed = Не удалось очистить хранилище. Подробности в журнале.

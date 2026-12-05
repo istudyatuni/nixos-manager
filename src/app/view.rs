@@ -15,6 +15,7 @@ impl App {
     pub fn view(&self) -> Element<'_, Message> {
         let dialog = match &self.screen {
             Screen::Overview => None,
+            Screen::StoreClean => Some(self.store_clean.view(&self.i18n).map(Message::StoreClean)),
             Screen::BuildHistory(state) => Some(
                 state
                     .view(
@@ -52,6 +53,7 @@ impl App {
                 steps: self.steps,
                 needs_build: self.current_build().is_none(),
                 busy: self.is_busy(),
+                actions_available: self.actions_available(),
                 download: &self.download,
             })
         });
@@ -74,16 +76,17 @@ impl App {
         column![
             toolbar::view(
                 self.title(),
-                (!self.loading).then_some(Message::OpenSettingsMenu),
+                self.settings_available()
+                    .then_some(Message::OpenSettingsMenu),
                 self.settings_menu_open.then(|| {
                     [
                         (
                             self.i18n.text("app-settings-menu-general"),
-                            Message::OpenSettings,
+                            Some(Message::OpenSettings),
                         ),
                         (
                             self.i18n.text("app-settings-menu-cache"),
-                            Message::OpenCacheSettings,
+                            Some(Message::OpenCacheSettings),
                         ),
                     ]
                 }),

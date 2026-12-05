@@ -14,7 +14,7 @@ const VERTICAL_PADDING: f32 = 10.0;
 pub fn view<'a, Message: Clone + 'a>(
     title: String,
     open_menu: Option<Message>,
-    options: Option<[(String, Message); 2]>,
+    options: Option<[(String, Option<Message>); 2]>,
     dismiss: Message,
 ) -> Element<'a, Message> {
     let menu_open = options.is_some();

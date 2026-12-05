@@ -36,6 +36,7 @@ pub enum Message {
     OpenActionsMenu,
     CloseActionsMenu,
     OpenBuildHistory,
+    OpenStoreClean,
     InterruptRebuild,
     ToggleJournal,
     CopyJournal,
@@ -63,6 +64,7 @@ pub struct Repository<'a> {
     pub steps: rebuild::Steps,
     pub needs_build: bool,
     pub busy: bool,
+    pub actions_available: bool,
     pub download: &'a DownloadStatus,
 }
 
@@ -171,7 +173,12 @@ fn controls<'a>(
     }
 }
 
-fn actions_menu<'a>(i18n: &I18n, state: &State, enabled: bool) -> Element<'a, Message> {
+fn actions_menu<'a>(
+    i18n: &I18n,
+    state: &State,
+    repository: &Repository<'_>,
+) -> Element<'a, Message> {
+    let enabled = repository.actions_available;
     let open = state.actions_menu_open && enabled;
     let trigger = button(
         icon::menu()
@@ -186,8 +193,18 @@ fn actions_menu<'a>(i18n: &I18n, state: &State, enabled: bool) -> Element<'a, Me
     .padding(0)
     .style(move |theme, status| buttons::menu_trigger(theme, status, open))
     .on_press_maybe(enabled.then_some(Message::OpenActionsMenu));
-    let panel =
-        open.then(|| menu::panel([(i18n.text("history-title"), Message::OpenBuildHistory)]));
+    let panel = open.then(|| {
+        menu::panel([
+            (
+                i18n.text("history-title"),
+                (!repository.busy).then_some(Message::OpenBuildHistory),
+            ),
+            (
+                i18n.text("store-clean-title"),
+                Some(Message::OpenStoreClean),
+            ),
+        ])
+    });
     popup::on_click(trigger, panel, Message::CloseActionsMenu, Left)
 }
 
@@ -249,7 +266,7 @@ fn configured<'a>(
         "overview-apply"
     };
     let download = row![
-        actions_menu(i18n, state, !repository.busy),
+        actions_menu(i18n, state, repository),
         button(text(i18n.text("overview-download")).wrapping(text::Wrapping::WordOrGlyph))
             .padding([7, 12])
             .style(buttons::secondary)
