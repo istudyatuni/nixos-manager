@@ -1,10 +1,15 @@
-use iced::{Element, widget::column};
+use iced::{
+    Element, Fill,
+    widget::{column, container, text},
+};
 
 use crate::{
     config, rebuild,
+    store_clean::Operation,
     ui::{
         modal,
         screens::{Screen, overview},
+        style::{colors, containers, spacing},
         toolbar,
     },
 };
@@ -44,7 +49,26 @@ impl App {
                     .map(Message::Settings),
             ),
         };
-        modal::over(self.overview_view(), dialog)
+        let layers = modal::over(self.overview_view(), dialog);
+        let Some(run) = &self.store_maintenance.active else {
+            return layers.into();
+        };
+        let notice = match run.operation {
+            Operation::Clean => "store-clean-notice",
+            Operation::Optimise => "store-optimise-notice",
+            Operation::Estimate => "store-estimate-running",
+        };
+        let card = container(text(self.i18n.text(notice)).size(14).color(colors::INFO))
+            .padding([spacing::MD, spacing::LG])
+            .style(containers::card);
+        layers
+            .push(
+                container(card)
+                    .align_right(Fill)
+                    .align_bottom(Fill)
+                    .padding(spacing::XL),
+            )
+            .into()
     }
 
     fn overview_view(&self) -> Element<'_, Message> {

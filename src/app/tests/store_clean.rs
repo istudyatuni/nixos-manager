@@ -260,12 +260,18 @@ async fn both_operations_remain_exclusive_in_the_background_and_keep_separate_re
     let renderer = headless().await;
     let size = Size::new(800.0, 540.0);
     let _ = app.update(open());
-    for (operation, other, running) in [
-        (Operation::Clean, Operation::Optimise, "Cleaning the store"),
+    for (operation, other, running, notice) in [
+        (
+            Operation::Clean,
+            Operation::Optimise,
+            "Cleaning the store",
+            "Cleaning the Nix store…",
+        ),
         (
             Operation::Optimise,
             Operation::Clean,
             "Optimizing the store",
+            "Optimizing the Nix store…",
         ),
     ] {
         let task = app.update(Message::StoreMaintenance(Action::Start(operation)));
@@ -280,6 +286,10 @@ async fn both_operations_remain_exclusive_in_the_background_and_keep_separate_re
         let _ = app.update(Message::StoreMaintenance(Action::Cancel(other)));
         let _ = app.update(Message::StoreMaintenanceFinished(other, Outcome::Failed));
         let _ = app.update(Message::StoreMaintenance(Action::Close));
+        let labels = layout(&mut app.view(), &renderer, size).2;
+        let notice_bounds = labels.bounds(notice);
+        assert!(notice_bounds.x + notice_bounds.width > size.width - 32.0);
+        assert!(notice_bounds.y + notice_bounds.height > size.height - 32.0);
         for action in [
             Message::OpenSettingsMenu,
             Message::OpenCacheSettings,
@@ -297,6 +307,10 @@ async fn both_operations_remain_exclusive_in_the_background_and_keep_separate_re
         let _ = app.update(open());
         let labels = layout(&mut app.view(), &renderer, size).2;
         assert!(labels.contains(running));
+        assert_eq!(
+            labels.text.last(),
+            Some(&(notice.to_owned(), notice_bounds))
+        );
         if operation == Operation::Optimise {
             assert!(labels.contains("Cleanup interrupted"));
         }
@@ -315,6 +329,7 @@ async fn both_operations_remain_exclusive_in_the_background_and_keep_separate_re
             Outcome::Interrupted,
         ));
         assert!(!app.is_busy());
+        assert!(!layout(&mut app.view(), &renderer, size).2.contains(notice));
         let _ = app.update(open());
     }
     let labels = layout(&mut app.view(), &renderer, size).2;
@@ -374,11 +389,12 @@ async fn estimate_uses_the_cleanup_controls_and_shows_its_explanation() {
             .units(),
         0
     );
-    assert!(
-        layout(&mut app.view(), &renderer, size)
-            .2
-            .contains("Оценка объёма")
-    );
+    let notice = "Оценка эффективности очистки…";
+    let labels = layout(&mut app.view(), &renderer, size).2;
+    let mut matching = labels.text.iter().filter(|(label, _)| label == notice);
+    let (_, status_bounds) = matching.next().expect("estimate status in dialog");
+    let (_, notice_bounds) = matching.next().expect("estimate notification");
+    assert_ne!(status_bounds, notice_bounds);
     let _ = app.update(Message::StoreMaintenance(Action::Cancel(
         Operation::Estimate,
     )));
@@ -391,17 +407,23 @@ async fn estimate_uses_the_cleanup_controls_and_shows_its_explanation() {
         Operation::Estimate,
         Outcome::Interrupted,
     ));
+    assert!(!layout(&mut app.view(), &renderer, size).2.contains(notice));
 
     let _ = app.update(Message::StoreMaintenance(Action::Start(
         Operation::Estimate,
     )));
     let _ = app.update(Message::StoreMaintenance(Action::Close));
+    assert_eq!(
+        layout(&mut app.view(), &renderer, size).2.bounds(notice),
+        *notice_bounds
+    );
     let _ = app.update(Message::StoreMaintenanceFinished(
         Operation::Estimate,
         Outcome::Estimated(3 << 29),
     ));
     let _ = app.update(open());
     let labels = layout(&mut app.view(), &renderer, size).2;
+    assert!(!labels.contains(notice));
     let (result, bounds) = labels
         .text
         .iter()

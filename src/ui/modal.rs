@@ -14,13 +14,12 @@ const DIALOG_WIDTH: f32 = 560.0;
 pub fn over<'a, Message: 'a>(
     background: Element<'a, Message>,
     dialog: Option<Element<'a, Message>>,
-) -> Element<'a, Message> {
+) -> Stack<'a, Message> {
     let layers = Stack::new().width(Fill).height(Fill);
     match dialog {
         Some(dialog) => layers.push(Element::new(Inactive(background))).push(dialog),
         None => layers.push(background),
     }
-    .into()
 }
 
 pub fn dialog<'a, Message: Clone + 'a>(
