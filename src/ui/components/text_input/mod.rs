@@ -1,19 +1,21 @@
 use std::cell::RefCell;
 
 use iced::{
-    Element, Event, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Theme,
+    Element, Event, Font, Length, Pixels, Rectangle, Renderer, Size, Theme,
     advanced::{
         Clipboard, Layout, Shell, Widget, clipboard, input_method, layout, mouse, renderer,
-        text::{self, Paragraph as _, Renderer as TextRenderer},
+        renderer::Renderer as _,
+        text::Renderer as TextRenderer,
         widget::{Operation, Tree, tree},
     },
-    alignment, keyboard,
+    keyboard,
     widget::{TextInput as IcedTextInput, text_input as native},
 };
 
 use crate::ui::style::inputs;
 
 mod history;
+mod scroll;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +24,12 @@ use history::{Action as HistoryAction, History};
 const TEXT_SIZE: Pixels = Pixels(15.0);
 type Paragraph = <Renderer as TextRenderer>::Paragraph;
 type InputState = native::State<Paragraph>;
+
+struct State {
+    history: History,
+    scroll: scroll::Scroll,
+    window_focused: bool,
+}
 
 pub struct TextInput<'a, Message> {
     inner: IcedTextInput<'a, InputMessage>,
@@ -58,7 +66,10 @@ pub fn input_state(tree: &mut Tree) -> &mut InputState {
 
 pub fn record_edit(tree: &mut Tree, value: &str) {
     let cursor = input_state(tree).cursor();
-    tree.state.downcast_mut::<History>().record(value, cursor);
+    tree.state
+        .downcast_mut::<State>()
+        .history
+        .record(value, cursor);
 }
 
 impl<'a, Message: Clone> TextInput<'a, Message> {
@@ -115,11 +126,15 @@ impl<'a, Message: Clone> TextInput<'a, Message> {
 
 impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<History>()
+        tree::Tag::of::<State>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(History::new(self.value.clone()))
+        tree::State::new(State {
+            history: History::new(self.value.clone()),
+            scroll: scroll::Scroll::default(),
+            window_focused: true,
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -128,7 +143,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
 
     fn diff(&self, tree: &mut Tree) {
         tree.children[0].diff(&self.inner as &dyn Widget<_, _, _>);
-        let history = tree.state.downcast_mut::<History>();
+        let history = &mut tree.state.downcast_mut::<State>().history;
         if history.value != self.value {
             // A form reset or automatic value change starts a new editing history.
             *history = History::new(self.value.clone());
@@ -145,7 +160,15 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        Widget::layout(&mut self.inner, &mut tree.children[0], renderer, limits)
+        let node = Widget::layout(&mut self.inner, &mut tree.children[0], renderer, limits);
+        let state = tree.state.downcast_mut::<State>();
+        state.scroll.measure(
+            &state.history.value,
+            self.secure,
+            self.font.unwrap_or_else(|| renderer.default_font()),
+            node.children()[0].size().height,
+        );
+        node
     }
 
     fn operate(
@@ -170,9 +193,20 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let history = tree.state.downcast_mut::<History>();
+        let state = tree.state.downcast_mut::<State>();
+        match event {
+            Event::Window(iced::window::Event::Focused) => state.window_focused = true,
+            Event::Window(iced::window::Event::Unfocused) => state.window_focused = false,
+            _ => {}
+        }
+        let State {
+            history, scroll, ..
+        } = state;
         let inner = &mut tree.children[0];
         let state = inner.state.downcast_mut::<InputState>();
+        let visible_text = layout.child(0).bounds();
+        let content = scroll.content_layout(layout, state);
+        let layout = content.as_ref().map(Layout::new).unwrap_or(layout);
         let mut commit = None;
         let mut restored_cursor = None;
 
@@ -202,14 +236,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
                     .next()
                     .expect("text input layout")
                     .bounds();
-                let index = cursor_index(
-                    state,
-                    &history.value,
-                    bounds,
-                    position.x,
-                    self.font.unwrap_or_else(|| renderer.default_font()),
-                    self.secure,
-                );
+                let index = scroll.cursor_at(position.x - bounds.x, bounds.height);
                 state.focus();
                 state.move_cursor_to(index);
                 shell.capture_event();
@@ -246,6 +273,16 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
             &mut input_shell,
             viewport,
         );
+        if content.is_some()
+            && let input_method::InputMethod::Enabled { cursor, .. } =
+                input_shell.input_method_mut()
+        {
+            // The start of a selection can be outside the visible text.
+            cursor.x = cursor.x.clamp(
+                visible_text.x,
+                visible_text.x + (visible_text.width - cursor.width).max(0.0),
+            );
+        }
         if let Some(cursor) = restored_cursor {
             let state = inner.state.downcast_mut::<InputState>();
             match cursor {
@@ -275,10 +312,17 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
                 }
             }
         }
-        let history = RefCell::new(history);
+        let state = RefCell::new(tree.state.downcast_mut::<State>());
         shell.merge(input_shell, |message| match message {
             InputMessage::Changed(value) => {
-                history.borrow_mut().record(&value, cursor_before);
+                let mut state = state.borrow_mut();
+                state.history.record(&value, cursor_before);
+                state.scroll.measure(
+                    &value,
+                    self.secure,
+                    self.font.unwrap_or_else(|| renderer.default_font()),
+                    layout.child(0).bounds().height,
+                );
                 self.on_input.as_ref().expect("editable text input")(value)
             }
             InputMessage::Submit => self.on_submit.clone().expect("text input submit message"),
@@ -295,16 +339,53 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        Widget::draw(
-            &self.inner,
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
+        let inner = &tree.children[0];
+        let draw = |renderer: &mut Renderer, layout| {
+            Widget::draw(
+                &self.inner,
+                inner,
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                viewport,
+            );
+        };
+        draw(renderer, layout);
+        let state = tree.state.downcast_ref::<State>();
+        let input = inner.state.downcast_ref::<InputState>();
+        let bounds = layout.child(0).bounds();
+        if state.window_focused
+            && input.is_focused()
+            && let Some(content) = state.scroll.content_layout(layout, input)
+            && let Some(clip) = viewport.intersection(&bounds)
+        {
+            // Repaint the text area at the stored offset, leaving the frame and icon in place.
+            renderer.with_layer(clip, |renderer| {
+                let content = Layout::new(&content);
+                if let Some(selection) = state.scroll.selection(input) {
+                    // Iced clips native selections to the (wider) content node.
+                    // Constrain the selection and text to the actual viewport.
+                    let status = if self.on_input.is_some() {
+                        native::Status::Focused {
+                            is_hovered: cursor.is_over(layout.bounds()),
+                        }
+                    } else {
+                        native::Status::Disabled
+                    };
+                    state.scroll.draw_selection(
+                        renderer,
+                        content.child(0).bounds(),
+                        clip,
+                        selection,
+                        inputs::input(theme, status),
+                    );
+                } else {
+                    draw(renderer, content);
+                }
+            });
+        }
     }
 
     fn mouse_interaction(
@@ -324,48 +405,4 @@ impl<'a, Message: Clone + 'a> From<TextInput<'a, Message>> for Element<'a, Messa
     fn from(input: TextInput<'a, Message>) -> Self {
         Element::new(input)
     }
-}
-
-fn cursor_index(
-    state: &InputState,
-    text: &str,
-    bounds: Rectangle,
-    x: f32,
-    font: Font,
-    secure: bool,
-) -> usize {
-    if x <= bounds.x {
-        return 0;
-    }
-
-    let value = native::Value::new(text);
-    let masked = secure.then(|| value.secure().to_string());
-    let text = masked.as_deref().unwrap_or(text);
-    // Match Iced's single-line shaping and caret-based horizontal scroll.
-    let paragraph = Paragraph::with_text(text::Text {
-        content: text,
-        bounds: Size::new(f32::INFINITY, bounds.height),
-        size: TEXT_SIZE,
-        line_height: text::LineHeight::default(),
-        font,
-        align_x: text::Alignment::Default,
-        align_y: alignment::Vertical::Center,
-        shaping: text::Shaping::Advanced,
-        wrapping: text::Wrapping::default(),
-    });
-    let mut offset = 0.0;
-    if state.is_focused() {
-        use native::cursor::State::{Index, Selection};
-        let index = match state.cursor().state(&value) {
-            Index(index) => index,
-            Selection { end, .. } => end,
-        };
-        if let Some(position) = paragraph.grapheme_position(0, index) {
-            offset = (position.x + 5.0 - bounds.width).max(0.0);
-        }
-    }
-    paragraph
-        .hit_test(Point::new(x - bounds.x + offset, bounds.height / 2.0))
-        .and_then(|hit| text.get(..hit.cursor()))
-        .map_or(0, |prefix| native::Value::new(prefix).len())
 }

@@ -160,3 +160,123 @@ async fn undo_and_redo_restore_text_and_selection_in_a_masked_input() {
         (Some(String::new()), event::Status::Captured)
     );
 }
+
+#[tokio::test]
+async fn clicking_inside_scrolled_text_keeps_the_caret_at_the_click() {
+    use iced::advanced::{
+        renderer::{self, Renderer as _},
+        text::Renderer as _,
+    };
+    let mut renderer = <Renderer as Headless>::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .expect("software renderer");
+    // The built-in font also renders on headless systems without text fonts.
+    let value: String = [
+        Renderer::CHECKMARK_ICON,
+        Renderer::ARROW_DOWN_ICON,
+        Renderer::SCROLL_LEFT_ICON,
+    ]
+    .into_iter()
+    .cycle()
+    .take(120)
+    .collect();
+    let mut view: Element<'_, String> = text_input("", &value)
+        .font(Renderer::ICON_FONT)
+        .on_input_maybe(Some(|text| text))
+        .into();
+    let widget = view.as_widget_mut();
+    let mut tree = Tree::new(&*widget);
+    input_state(&mut tree).focus();
+    let viewport = Rectangle::with_size(Size::new(200.0, 60.0));
+    let node = widget.layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, viewport.size()),
+    );
+    let layout = Layout::new(&node);
+    let bounds = layout.child(0).bounds();
+    let mut dispatch = |event: Event, position| {
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        widget.update(
+            &mut tree,
+            &event,
+            layout,
+            mouse::Cursor::Available(position),
+            &renderer,
+            &mut clipboard::Null,
+            &mut shell,
+            &viewport,
+        );
+        let iced::advanced::InputMethod::Enabled { cursor, .. } = shell.input_method() else {
+            return None;
+        };
+        renderer.reset(viewport);
+        widget.draw(
+            &tree,
+            &mut renderer,
+            &iced::Theme::Dark,
+            &renderer::Style::default(),
+            layout,
+            mouse::Cursor::Available(position),
+            &viewport,
+        );
+        let pixels = renderer.screenshot(Size::new(200, 60), 1.0, iced::Color::BLACK);
+        // Keep a strip of glyphs away from all the click positions.
+        let strip: Vec<_> = pixels
+            .chunks_exact(200 * 4)
+            .skip(bounds.y as usize)
+            .take(bounds.height as usize)
+            .flat_map(|row| row[55 * 4..80 * 4].iter().copied())
+            .collect();
+        Some((cursor.x, strip))
+    };
+    let redraw = || {
+        Event::Window(iced::window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        ))
+    };
+    let (end, original) = dispatch(redraw(), bounds.center()).unwrap();
+    assert!(end > bounds.center_x());
+    assert!(original.chunks_exact(4).any(|pixel| pixel[0] > 100));
+    for x in [
+        bounds.center_x(),
+        bounds.x + 25.0,
+        bounds.x + bounds.width - 30.0,
+    ] {
+        let point = iced::Point::new(x, bounds.center_y());
+        dispatch(
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            point,
+        );
+        let (caret, strip) = dispatch(redraw(), point).unwrap();
+        assert!(strip == original, "visible text moved after click at {x}");
+        assert!((caret - x).abs() < 9.0, "click at {x}, caret at {caret}");
+        dispatch(
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            point,
+        );
+    }
+    for (key, code, expected) in [
+        (key::Named::Home, key::Code::Home, bounds.x),
+        (key::Named::End, key::Code::End, end),
+    ] {
+        dispatch(
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(key),
+                modified_key: keyboard::Key::Named(key),
+                physical_key: key::Physical::Code(code),
+                location: keyboard::Location::Standard,
+                modifiers: Modifiers::NONE,
+                text: None,
+                repeat: false,
+            }),
+            bounds.center(),
+        );
+        let (caret, _) = dispatch(redraw(), bounds.center()).unwrap();
+        assert!(
+            (caret - expected).abs() <= 1.0,
+            "caret after {key:?} at {caret}"
+        );
+    }
+}
