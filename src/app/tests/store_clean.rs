@@ -1,145 +1,234 @@
-use iced::{Size, window};
+use iced::{
+    Event, Rectangle, Size,
+    advanced::{Layout, Shell, clipboard, mouse},
+    window,
+};
 
-use super::support::{boot_with_cache, headless, layout};
+use super::support::{Labels, boot_with_cache, headless, layout};
 use crate::{
     app::Message,
     config::Config,
     i18n::LanguagePreference,
-    store_clean::Outcome,
+    store_clean::{Operation, Outcome},
     ui::{
         icon,
         screens::{
             Screen, overview,
-            store_clean::{Cancellation, Message as Action, State},
+            store_clean::{Cancellation, Message as Action, Run},
         },
     },
 };
 
 fn open() -> Message {
-    Message::Overview(overview::Message::OpenStoreClean)
+    Message::Overview(overview::Message::OpenStoreMaintenance)
 }
 
 #[test]
-fn cleanup_opens_the_journal_and_collapses_it_only_on_success() {
-    for (outcome, remains_open) in [
-        (Outcome::Freed("1 MiB".into()), false),
-        (Outcome::Empty, false),
-        (Outcome::Completed, false),
-        (Outcome::Failed, true),
-        (Outcome::Interrupted, true),
+fn operations_open_the_journal_and_collapse_it_only_on_success() {
+    for (operation, outcome, remains_open) in [
+        (Operation::Clean, Outcome::Freed("1 MiB".into()), false),
+        (Operation::Clean, Outcome::Empty, false),
+        (Operation::Clean, Outcome::Completed, false),
+        (Operation::Clean, Outcome::Failed, true),
+        (Operation::Clean, Outcome::Interrupted, true),
+        (Operation::Optimise, Outcome::Freed("3 MiB".into()), false),
+        (Operation::Optimise, Outcome::Completed, false),
+        (Operation::Optimise, Outcome::Failed, true),
+        (Operation::Optimise, Outcome::Interrupted, true),
     ] {
         let mut app = boot_with_cache(Ok(None));
         let _ = app.update(open());
         assert!(!app.overview.journal_expanded);
-        let _ = app.update(Message::StoreClean(Action::Clean));
+        let _ = app.update(Message::StoreMaintenance(Action::Start(operation)));
         assert!(app.overview.journal_expanded);
-        let _ = app.update(Message::StoreClean(Action::Close));
-        let _ = app.update(Message::StoreCleanFinished(outcome));
+        let _ = app.update(Message::StoreMaintenance(Action::Close));
+        let _ = app.update(Message::StoreMaintenanceFinished(operation, outcome));
         assert_eq!(app.overview.journal_expanded, remains_open);
     }
 }
 
 #[tokio::test]
-async fn closing_and_reopening_cleanup_preserves_the_run_and_its_result() {
+async fn compact_dialog_scrolls_to_the_optimise_button() {
+    let mut app = boot_with_cache(Ok(None));
+    app.set_language(LanguagePreference::Russian);
+    assert_eq!(app.update(open()).units(), 0);
+    let renderer = headless().await;
+    let size = Size::new(560.0 / 1.5, 420.0 / 1.5);
+    let mut view = app.view();
+    let (mut tree, node, labels) = layout(&mut view, &renderer, size);
+    let title = labels.bounds("Оптимизация хранилища");
+    let close = labels.bounds(icon::glyph("close"));
+    assert!(close.x >= title.x + title.width);
+    assert!(labels.contains("/nix/store") && labels.contains("Истории сборок"));
+    let description = labels.bounds(&app.i18n.text("store-optimise-description"));
+    let hint = labels.bounds(&app.i18n.text("store-optimise-hint"));
+    assert!(hint.y >= description.y + description.height);
+    let clean = labels.bounds("Очистить");
+    let optimise = labels.bounds("Оптимизировать");
+    assert!(clean.y < labels.bounds("Оптимизация").y && clean.y > close.y);
+    let cancel_buttons: Vec<_> = labels
+        .text
+        .iter()
+        .filter(|(label, _)| label == "Отменить")
+        .collect();
+    assert_eq!(cancel_buttons.len(), 2);
+    for ((_, cancel), start) in cancel_buttons.into_iter().zip([clean, optimise]) {
+        assert_eq!(cancel.y, start.y);
+        assert!(cancel.x + cancel.width <= start.x);
+    }
+
+    let (viewport, _) = labels.scroll_viewport.unwrap();
+    let bounds = Rectangle::with_size(size);
+    let mut messages = Vec::new();
+    view.as_widget_mut().update(
+        &mut tree,
+        &Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels {
+                x: 0.0,
+                y: -optimise.y,
+            },
+        }),
+        Layout::new(&node),
+        mouse::Cursor::Available(viewport.center()),
+        &renderer,
+        &mut clipboard::Null,
+        &mut Shell::new(&mut messages),
+        &bounds,
+    );
+    let mut scrolled = Labels::default();
+    view.as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut scrolled);
+    let (_, translation) = scrolled.scroll_viewport.unwrap();
+    let position = optimise.center() - translation;
+    assert!(translation.y > 0.0 && viewport.contains(position));
+    for event in [
+        mouse::Event::ButtonPressed(mouse::Button::Left),
+        mouse::Event::ButtonReleased(mouse::Button::Left),
+    ] {
+        view.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(event),
+            Layout::new(&node),
+            mouse::Cursor::Available(position),
+            &renderer,
+            &mut clipboard::Null,
+            &mut Shell::new(&mut messages),
+            &bounds,
+        );
+    }
+    assert!(matches!(
+        messages.as_slice(),
+        [Message::StoreMaintenance(Action::Start(
+            Operation::Optimise
+        ))]
+    ));
+}
+
+#[tokio::test]
+async fn both_operations_remain_exclusive_in_the_background_and_keep_separate_results() {
     let mut app = boot_with_cache(Ok(None));
     app.config = Some(Config {
         repository: "https://github.com/example/config".into(),
         ..Config::default()
     });
     app.git_available = true;
-    app.set_language(LanguagePreference::Russian);
-    assert_eq!(app.update(open()).units(), 0);
     let renderer = headless().await;
-    let size = Size::new(560.0 / 1.5, 420.0 / 1.5);
-    let labels = layout(&mut app.view(), &renderer, size).2;
-    let title = labels.bounds("Очистка хранилища");
-    let close = labels.bounds(icon::glyph("close"));
-    assert!(close.x >= title.x + title.width);
-    assert!(labels.contains("/nix/store") && labels.contains("Истории сборок"));
-    let cancel = labels.bounds("Отменить");
-    let clean = labels.bounds("Очистить");
-    assert!(cancel.x + cancel.width <= clean.x);
-    assert!(cancel.y > close.y && clean.y + clean.height <= size.height);
-    let task = app.update(Message::StoreClean(Action::Clean));
-    assert_eq!(task.units(), 1);
-    assert_eq!(app.update(Message::StoreClean(Action::Clean)).units(), 0);
-    let _ = app.update(Message::StoreClean(Action::Close));
-    for action in [
-        Message::OpenSettingsMenu,
-        Message::OpenCacheSettings,
-        Message::OpenSettings,
-        Message::Overview(overview::Message::OpenBuildHistory),
-        Message::Overview(overview::Message::Download),
-        Message::Overview(overview::Message::Rebuild),
+    let size = Size::new(800.0, 540.0);
+    let _ = app.update(open());
+    for (operation, other, running) in [
+        (Operation::Clean, Operation::Optimise, "Cleaning the store"),
+        (
+            Operation::Optimise,
+            Operation::Clean,
+            "Optimizing the store",
+        ),
     ] {
-        assert_eq!(app.update(action).units(), 0);
-        assert!(matches!(app.screen, Screen::Overview));
-        assert!(!app.settings_menu_open);
-    }
-    let _ = app.update(Message::Overview(overview::Message::OpenActionsMenu));
-    assert!(app.overview.actions_menu_open);
-    let _ = app.update(open());
-    assert!(
-        layout(&mut app.view(), &renderer, size)
-            .2
-            .contains("Идёт очистка")
-    );
-    let _ = app.update(Message::StoreClean(Action::Cancel));
-    assert!(matches!(
-        app.store_clean,
-        State::Running {
-            cancellation: Cancellation::Requested,
-            ..
+        let task = app.update(Message::StoreMaintenance(Action::Start(operation)));
+        assert_eq!(task.units(), 1);
+        for blocked in [operation, other] {
+            assert_eq!(
+                app.update(Message::StoreMaintenance(Action::Start(blocked)))
+                    .units(),
+                0
+            );
         }
-    ));
-    let _ = app.update(Message::DismissDialog);
-    assert!(app.is_busy());
-    let _ = app.update(Message::StoreCleanFinished(Outcome::Interrupted));
-    assert!(!app.is_busy());
-    let _ = app.update(open());
-    assert!(
-        layout(&mut app.view(), &renderer, size)
-            .2
-            .contains("Очистка прервана")
-    );
-    assert_eq!(app.update(Message::StoreClean(Action::Clean)).units(), 1);
+        let _ = app.update(Message::StoreMaintenance(Action::Cancel(other)));
+        let _ = app.update(Message::StoreMaintenanceFinished(other, Outcome::Failed));
+        let _ = app.update(Message::StoreMaintenance(Action::Close));
+        for action in [
+            Message::OpenSettingsMenu,
+            Message::OpenCacheSettings,
+            Message::OpenSettings,
+            Message::Overview(overview::Message::OpenBuildHistory),
+            Message::Overview(overview::Message::Download),
+            Message::Overview(overview::Message::Rebuild),
+        ] {
+            assert_eq!(app.update(action).units(), 0);
+            assert!(matches!(app.screen, Screen::Overview));
+            assert!(!app.settings_menu_open);
+        }
+        let _ = app.update(Message::Overview(overview::Message::OpenActionsMenu));
+        assert!(app.overview.actions_menu_open);
+        let _ = app.update(open());
+        let labels = layout(&mut app.view(), &renderer, size).2;
+        assert!(labels.contains(running));
+        if operation == Operation::Optimise {
+            assert!(labels.contains("Cleanup interrupted"));
+        }
+        let _ = app.update(Message::StoreMaintenance(Action::Cancel(operation)));
+        assert!(matches!(
+            app.store_maintenance.active,
+            Some(Run {
+                cancellation: Cancellation::Requested,
+                ..
+            })
+        ));
+        let _ = app.update(Message::DismissDialog);
+        assert!(app.is_busy());
+        let _ = app.update(Message::StoreMaintenanceFinished(
+            operation,
+            Outcome::Interrupted,
+        ));
+        assert!(!app.is_busy());
+        let _ = app.update(open());
+    }
+    let labels = layout(&mut app.view(), &renderer, size).2;
+    assert!(labels.contains("Cleanup interrupted") && labels.contains("Optimization interrupted"));
 }
 
 #[test]
-fn closing_the_application_waits_for_cleanup_and_allows_retry_if_signalling_fails() {
-    let mut app = boot_with_cache(Ok(None));
-    let (interrupt, mut requests) = tokio::sync::mpsc::channel(1);
-    app.store_clean = State::Running {
-        interrupt,
-        cancellation: Cancellation::Available,
-    };
-    let id = window::Id::unique();
-    assert_eq!(app.update(Message::WindowCloseRequested(id)).units(), 0);
-    assert!(matches!(
-        app.store_clean,
-        State::Running {
-            cancellation: Cancellation::Requested,
-            ..
-        }
-    ));
-    assert_eq!(app.pending_close, Some(id));
-    requests.try_recv().expect("first interrupt request");
-    let _ = app.update(Message::StoreCleanInterruptFailed);
-    assert!(app.pending_close.is_none());
-    assert!(matches!(
-        app.store_clean,
-        State::Running {
-            cancellation: Cancellation::Failed,
-            ..
-        }
-    ));
-    assert_eq!(app.update(Message::WindowCloseRequested(id)).units(), 0);
-    assert_eq!(app.pending_close, Some(id));
-    assert_eq!(
-        app.update(Message::StoreCleanFinished(Outcome::Interrupted))
+fn application_exit_waits_for_either_operation_and_allows_interrupt_retry() {
+    for operation in [Operation::Clean, Operation::Optimise] {
+        let mut app = boot_with_cache(Ok(None));
+        let (interrupt, mut requests) = tokio::sync::mpsc::channel(1);
+        app.store_maintenance.active = Some(Run {
+            operation,
+            interrupt,
+            cancellation: Cancellation::Available,
+        });
+        let id = window::Id::unique();
+        assert_eq!(app.update(Message::WindowCloseRequested(id)).units(), 0);
+        assert_eq!(app.pending_close, Some(id));
+        requests.try_recv().expect("first interrupt request");
+        let _ = app.update(Message::StoreMaintenanceInterruptFailed(operation));
+        assert!(app.pending_close.is_none());
+        assert!(matches!(
+            app.store_maintenance.active,
+            Some(Run {
+                cancellation: Cancellation::Failed,
+                ..
+            })
+        ));
+        assert_eq!(app.update(Message::WindowCloseRequested(id)).units(), 0);
+        requests.try_recv().expect("retried interrupt request");
+        assert_eq!(
+            app.update(Message::StoreMaintenanceFinished(
+                operation,
+                Outcome::Interrupted
+            ))
             .units(),
-        1
-    );
-    assert!(app.pending_close.is_none());
-    requests.try_recv().expect("retried interrupt request");
+            1
+        );
+        assert!(app.pending_close.is_none());
+    }
 }

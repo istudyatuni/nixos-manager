@@ -36,7 +36,7 @@ pub enum Message {
     OpenActionsMenu,
     CloseActionsMenu,
     OpenBuildHistory,
-    OpenStoreClean,
+    OpenStoreMaintenance,
     InterruptRebuild,
     ToggleJournal,
     CopyJournal,
@@ -200,8 +200,8 @@ fn actions_menu<'a>(
                 (!repository.busy).then_some(Message::OpenBuildHistory),
             ),
             (
-                i18n.text("store-clean-title"),
-                Some(Message::OpenStoreClean),
+                i18n.text("store-maintenance-title"),
+                Some(Message::OpenStoreMaintenance),
             ),
         ])
     });

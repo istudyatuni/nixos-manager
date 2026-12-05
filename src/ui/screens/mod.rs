@@ -6,7 +6,7 @@ pub mod store_clean;
 
 pub enum Screen {
     Overview,
-    StoreClean,
+    StoreMaintenance,
     BuildHistory(build_history::State),
     CacheSettings(Box<cache_settings::State>),
     Settings(Box<settings::State>),

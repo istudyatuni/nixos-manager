@@ -15,7 +15,11 @@ impl App {
     pub fn view(&self) -> Element<'_, Message> {
         let dialog = match &self.screen {
             Screen::Overview => None,
-            Screen::StoreClean => Some(self.store_clean.view(&self.i18n).map(Message::StoreClean)),
+            Screen::StoreMaintenance => Some(
+                self.store_maintenance
+                    .view(&self.i18n)
+                    .map(Message::StoreMaintenance),
+            ),
             Screen::BuildHistory(state) => Some(
                 state
                     .view(

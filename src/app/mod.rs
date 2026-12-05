@@ -13,7 +13,7 @@ use crate::{
     git,
     i18n::I18n,
     rebuild::{self, history::Snapshot},
-    store_clean::Outcome,
+    store_clean::{Operation, Outcome},
     ui::{
         screens::{
             Screen, build_history, cache_settings, overview, settings as settings_screen,
@@ -56,7 +56,7 @@ pub struct App {
     history_generation: u64,
     history_refreshing: bool,
     rebuild_interrupt: Option<mpsc::Sender<()>>,
-    store_clean: store_clean::State,
+    store_maintenance: store_clean::State,
     pending_close: Option<window::Id>,
     overview: overview::State,
     commands: CommandRunner,
@@ -72,9 +72,9 @@ pub enum Message {
     OpenSettings,
     OpenCacheSettings,
     BuildHistory(build_history::Message),
-    StoreClean(store_clean::Message),
-    StoreCleanFinished(Outcome),
-    StoreCleanInterruptFailed,
+    StoreMaintenance(store_clean::Message),
+    StoreMaintenanceFinished(Operation, Outcome),
+    StoreMaintenanceInterruptFailed(Operation),
     HistoryLoaded(u64, Snapshot),
     HistoryRemoved(Result<(), rebuild::Error>),
     Overview(overview::Message),
@@ -125,7 +125,7 @@ impl App {
             history_generation: 0,
             history_refreshing: false,
             rebuild_interrupt: None,
-            store_clean: store_clean::State::default(),
+            store_maintenance: store_clean::State::default(),
             pending_close: None,
             overview: overview::State::default(),
             commands: CommandRunner::new(journal),
@@ -197,7 +197,7 @@ impl App {
     pub fn scale_factor(&self) -> f32 {
         let scale = match &self.screen {
             Screen::Overview
-            | Screen::StoreClean
+            | Screen::StoreMaintenance
             | Screen::CacheSettings(_)
             | Screen::BuildHistory(_) => self
                 .config
@@ -215,7 +215,7 @@ impl App {
         if self.settings_menu_open
             || self.overview.actions_menu_open
             || history
-            || matches!(self.screen, Screen::StoreClean)
+            || matches!(self.screen, Screen::StoreMaintenance)
             || cache
             || matches!(&self.screen, Screen::Settings(state) if !state.saving())
         {
@@ -275,28 +275,31 @@ impl App {
                 self.screen = Screen::BuildHistory(build_history::State::default());
                 return self.refresh_history();
             }
-            Message::Overview(overview::Message::OpenStoreClean)
+            Message::Overview(overview::Message::OpenStoreMaintenance)
                 if self.actions_available() && matches!(self.screen, Screen::Overview) =>
             {
                 self.settings_menu_open = false;
                 self.overview.actions_menu_open = false;
-                self.screen = Screen::StoreClean;
+                self.screen = Screen::StoreMaintenance;
             }
-            Message::StoreClean(message) => return self.update_store_clean(message),
-            Message::StoreCleanInterruptFailed => {
-                if let store_clean::State::Running { cancellation, .. } = &mut self.store_clean {
-                    *cancellation = store_clean::Cancellation::Failed;
+            Message::StoreMaintenance(message) => return self.update_store_maintenance(message),
+            Message::StoreMaintenanceInterruptFailed(operation) => {
+                if let Some(run) = self.store_maintenance.active_run(operation) {
+                    run.cancellation = store_clean::Cancellation::Failed;
                     self.pending_close = None;
                 }
             }
-            Message::StoreCleanFinished(outcome) => {
+            Message::StoreMaintenanceFinished(operation, outcome) => {
+                if self.store_maintenance.active_run(operation).is_none() {
+                    return Task::none();
+                }
                 if matches!(
                     outcome,
                     Outcome::Freed(_) | Outcome::Empty | Outcome::Completed
                 ) {
                     self.overview.journal_expanded = false;
                 }
-                self.store_clean = store_clean::State::Finished(outcome);
+                self.store_maintenance.finish(operation, outcome);
                 return self.finish_pending_close();
             }
             Message::BuildHistory(message) => return self.update_history(message),
@@ -396,7 +399,7 @@ impl App {
                     self.settings_menu_open = false;
                     self.overview.actions_menu_open = false;
                 }
-                Screen::StoreClean => self.screen = Screen::Overview,
+                Screen::StoreMaintenance => self.screen = Screen::Overview,
                 Screen::BuildHistory(_) => {
                     return self.update_history(build_history::Message::Dismiss);
                 }
@@ -410,7 +413,10 @@ impl App {
             Message::FocusDialogInput(reverse) => {
                 if matches!(&self.screen, Screen::Settings(state) if !state.saving())
                     || matches!(&self.screen, Screen::CacheSettings(state) if !state.busy())
-                    || matches!(self.screen, Screen::BuildHistory(_) | Screen::StoreClean)
+                    || matches!(
+                        self.screen,
+                        Screen::BuildHistory(_) | Screen::StoreMaintenance
+                    )
                 {
                     return if reverse {
                         operation::focus_previous()
@@ -430,22 +436,22 @@ impl App {
             | Message::OpenSettings
             | Message::OpenCacheSettings
             | Message::Overview(overview::Message::OpenActionsMenu)
-            | Message::Overview(overview::Message::OpenStoreClean)
+            | Message::Overview(overview::Message::OpenStoreMaintenance)
             | Message::Overview(overview::Message::OpenBuildHistory) => {}
         }
         Task::none()
     }
 
     fn actions_available(&self) -> bool {
-        !self.loading && (!self.is_busy() || self.store_clean.running())
+        !self.loading && (!self.is_busy() || self.store_maintenance.running())
     }
 
     fn settings_available(&self) -> bool {
-        !self.loading && !self.store_clean.running()
+        !self.loading && !self.store_maintenance.running()
     }
 
     fn is_busy(&self) -> bool {
-        self.store_clean.running()
+        self.store_maintenance.running()
             || self.download.is_running()
             || self.rebuild.as_ref().is_some_and(rebuild::Run::is_running)
             || matches!(&self.screen, Screen::BuildHistory(state) if state.removing())
@@ -461,8 +467,8 @@ impl App {
         if matches!(&self.screen, Screen::BuildHistory(state) if state.removing()) {
             return Task::none();
         }
-        if self.store_clean.running() {
-            self.store_clean.interrupt();
+        if let Some(run) = &mut self.store_maintenance.active {
+            run.interrupt();
             return Task::none();
         }
         if self.rebuild.as_ref().is_some_and(rebuild::Run::is_running) {
