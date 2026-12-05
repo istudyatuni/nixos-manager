@@ -35,7 +35,7 @@ pub struct TextInput<'a, Message> {
     inner: IcedTextInput<'a, InputMessage>,
     value: String,
     on_input: Option<Box<dyn Fn(String) -> Message + 'a>>,
-    on_submit: Option<Message>,
+    on_submit: Option<Box<dyn Fn(keyboard::Modifiers) -> Message + 'a>>,
     font: Option<Font>,
     secure: bool,
 }
@@ -81,11 +81,21 @@ impl<'a, Message: Clone> TextInput<'a, Message> {
         self
     }
 
-    pub fn on_submit_maybe(mut self, on_submit: Option<Message>) -> Self {
+    pub fn on_submit_maybe(self, message: Option<Message>) -> Self
+    where
+        Message: 'a,
+    {
+        self.on_submit_with_modifiers_maybe(message.map(|message| move |_| message.clone()))
+    }
+
+    pub fn on_submit_with_modifiers_maybe(
+        mut self,
+        on_submit: Option<impl Fn(keyboard::Modifiers) -> Message + 'a>,
+    ) -> Self {
         self.inner = self
             .inner
             .on_submit_maybe(on_submit.as_ref().map(|_| InputMessage::Submit));
-        self.on_submit = on_submit;
+        self.on_submit = on_submit.map(|callback| Box::new(callback) as _);
         self
     }
 
@@ -335,7 +345,13 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
                 );
                 self.on_input.as_ref().expect("editable text input")(value)
             }
-            InputMessage::Submit => self.on_submit.clone().expect("text input submit message"),
+            InputMessage::Submit => {
+                let modifiers = match event {
+                    Event::Keyboard(keyboard::Event::KeyPressed { modifiers, .. }) => *modifiers,
+                    _ => keyboard::Modifiers::NONE,
+                };
+                self.on_submit.as_ref().expect("text input submit callback")(modifiers)
+            }
         });
     }
 

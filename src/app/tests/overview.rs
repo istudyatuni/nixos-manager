@@ -237,6 +237,67 @@ async fn compact_overview_keeps_actions_menu_to_the_left_of_download() {
 }
 
 #[tokio::test]
+async fn shift_enter_navigates_backward_in_journal_search() {
+    use crate::{command_runner::LogLine, ui::screens::overview::SearchAction};
+    use iced::{
+        advanced::widget::operation::focusable,
+        keyboard::{self, key},
+    };
+
+    let mut app = boot_with_cache(Ok(None));
+    app.overview.append_journal([LogLine {
+        generation: 0,
+        text: "hit hit hit".into(),
+        is_command: false,
+    }]);
+    let search = |action| Message::Overview(overview::Message::SearchJournal(action));
+    let _ = app.update(search(SearchAction::Open));
+    let _ = app.update(search(SearchAction::Query("hit".into())));
+    let renderer = headless().await;
+    let size = Size::new(800.0, 540.0);
+    let mut view = app.view();
+    let (mut tree, node, _) = layout(&mut view, &renderer, size);
+    let widget = view.as_widget_mut();
+    let layout = Layout::new(&node);
+    widget.operate(
+        &mut tree,
+        layout,
+        &renderer,
+        &mut focusable::focus::<()>("journal-search".into()),
+    );
+
+    let mut messages = Vec::new();
+    for modifiers in [keyboard::Modifiers::SHIFT, keyboard::Modifiers::NONE] {
+        let enter = keyboard::Key::Named(key::Named::Enter);
+        widget.update(
+            &mut tree,
+            &Event::Keyboard(keyboard::Event::KeyPressed {
+                key: enter.clone(),
+                modified_key: enter,
+                modifiers,
+                physical_key: key::Physical::Code(key::Code::Enter),
+                location: keyboard::Location::Standard,
+                repeat: false,
+                text: None,
+            }),
+            layout,
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut clipboard::Null,
+            &mut Shell::new(&mut messages),
+            &Rectangle::with_size(size),
+        );
+    }
+    assert!(matches!(
+        messages.as_slice(),
+        [
+            Message::Overview(overview::Message::SearchJournal(SearchAction::Previous)),
+            Message::Overview(overview::Message::SearchJournal(SearchAction::Next)),
+        ]
+    ));
+}
+
+#[tokio::test]
 async fn journal_search_input_keeps_its_width_when_the_match_number_grows() {
     use crate::{command_runner::LogLine, ui::screens::overview::SearchAction};
 

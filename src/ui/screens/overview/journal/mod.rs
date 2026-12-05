@@ -155,7 +155,15 @@ fn search_bar(
             .font(Font::MONOSPACE)
             .width(FillPortion(3))
             .on_input_maybe(Some(SearchAction::Query))
-            .on_submit_maybe((total > 0).then_some(SearchAction::Next)),
+            .on_submit_with_modifiers_maybe((total > 0).then_some(
+                |modifiers: iced::keyboard::Modifiers| {
+                    if modifiers.shift() {
+                        SearchAction::Previous
+                    } else {
+                        SearchAction::Next
+                    }
+                }
+            )),
         icon_button::view(
             icon::chevron_up(),
             i18n.text("overview-search-previous"),
