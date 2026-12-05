@@ -5,7 +5,7 @@ use std::{
 
 use fluent_bundle::FluentArgs;
 use iced::{
-    Center, Element, Fill,
+    Center, Element, Fill, Task,
     task::Handle,
     widget::{Column, Row, button, column, pick_list, row, scrollable, space, text},
 };
@@ -306,6 +306,13 @@ impl State {
 
     pub fn remote_branch_load_running(&self, id: u64) -> bool {
         matches!(self.remote, Lookup::Running { id: current, query: RemoteQuery::Branches, .. } if current == id)
+    }
+
+    pub fn open_branch_picker(&self) -> Task<Message> {
+        if self.branch_names.is_empty() || self.saving {
+            return Task::none();
+        }
+        iced::advanced::widget::operate(repository_input::OpenBranchPicker).discard()
     }
 
     pub fn local_branches_finished(&mut self, id: u64, branches: Vec<Branch>) {

@@ -126,11 +126,15 @@ impl App {
     ) -> Task<Message> {
         let can_save = !self.is_busy();
         if let Screen::Settings(state) = &mut self.screen {
-            if result.is_ok() && state.remote_branch_load_running(generation) {
+            let branches_loaded = result.is_ok() && state.remote_branch_load_running(generation);
+            if branches_loaded {
                 self.overview.set_journal_expanded(false);
             }
             if let Some(draft) = state.remote_lookup_finished(generation, result, can_save) {
                 return self.save_settings(draft);
+            }
+            if branches_loaded {
+                return state.open_branch_picker().map(Message::Settings);
             }
         }
         Task::none()

@@ -1,8 +1,10 @@
+use std::any::Any;
+
 use iced::{
     Element, Event, Length, Padding, Pixels, Rectangle, Renderer, Size, Theme, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer,
-        widget::{Operation, Tree, tree},
+        widget::{Id, Operation, Tree, operation::Focusable, tree},
     },
     keyboard::{Event::KeyPressed, Key::Named, key::Named as Key},
     touch,
@@ -19,6 +21,7 @@ use crate::ui::{
 };
 
 const MENU_HEIGHT: f32 = 200.0;
+const BRANCH_INPUT: Id = Id::new("settings-branch-input");
 const MENU_LINE_HEIGHT: Pixels = Pixels(19.5);
 const MENU_PADDING: Padding = Padding {
     top: 8.0,
@@ -66,6 +69,28 @@ impl State {
     }
 }
 
+pub(super) struct OpenBranchPicker;
+
+impl Operation for OpenBranchPicker {
+    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+        visit(self);
+    }
+
+    fn focusable(&mut self, id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Focusable) {
+        if id == Some(&BRANCH_INPUT) {
+            state.focus();
+        } else {
+            state.unfocus();
+        }
+    }
+
+    fn custom(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Any) {
+        if let Some(picker) = state.downcast_mut::<State>() {
+            picker.show(MenuMode::All);
+        }
+    }
+}
+
 impl<'a> RepositoryInput<'a> {
     pub(super) fn new(input: TextInput<'a, Message>, on_focus: Option<Message>) -> Self {
         Self {
@@ -88,7 +113,7 @@ impl<'a> RepositoryInput<'a> {
         branches: &'a [String],
         auto_branch: bool,
     ) -> Self {
-        self.input = self.input.icon(text_input::Icon {
+        self.input = self.input.id(BRANCH_INPUT).icon(text_input::Icon {
             font: icon::TYPEFACE,
             code_point: icon::code_point("chevron_down"),
             size: Some(14.0.into()),
@@ -185,6 +210,9 @@ impl Widget<Message, Theme, Renderer> for RepositoryInput<'_> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        if self.suggestions.is_some() {
+            operation.custom(None, layout.bounds(), tree.state.downcast_mut::<State>());
+        }
         self.input
             .operate(&mut tree.children[0], layout, renderer, operation);
     }
@@ -380,4 +408,39 @@ fn over_arrow(layout: Layout<'_>, cursor: mouse::Cursor) -> bool {
                 .nth(1)
                 .is_some_and(|icon| position.x >= icon.bounds().x - 4.0)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::components::text_input::text_input;
+    use iced::{Font, advanced::renderer::Headless};
+
+    #[tokio::test]
+    async fn opening_the_branch_picker_shows_options_outside_the_current_filter() {
+        let renderer = <Renderer as Headless>::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+            .await
+            .expect("software renderer");
+        let branches = ["release".to_owned()];
+        let input = text_input("", "main").on_input_maybe(Some(Message::BranchChanged));
+        let mut picker = RepositoryInput::new(input, None).branches("main", &branches, false);
+        let mut tree = Tree::new(&picker as &dyn Widget<_, _, _>);
+        picker.diff(&mut tree);
+        let viewport = Rectangle::with_size(Size::new(400.0, 300.0));
+        let limits = layout::Limits::new(Size::ZERO, viewport.size());
+        let node = picker.layout(&mut tree, &renderer, &limits);
+        let layout = Layout::new(&node);
+
+        assert!(
+            picker
+                .overlay(&mut tree, layout, &renderer, &viewport, Vector::ZERO)
+                .is_none()
+        );
+        picker.operate(&mut tree, layout, &renderer, &mut OpenBranchPicker);
+        assert!(
+            picker
+                .overlay(&mut tree, layout, &renderer, &viewport, Vector::ZERO)
+                .is_some()
+        );
+    }
 }
