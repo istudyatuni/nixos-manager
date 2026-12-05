@@ -94,6 +94,7 @@ async fn grouped_builds_use_the_same_activation_warning_as_system_generations() 
     .expect("build record");
     let mut snapshot = history::Snapshot::default();
     snapshot.targets.push(history::Target {
+        kernel_version: None,
         store_path: path.into(),
         builds: Vec::new(),
         system: SystemTarget {
@@ -143,6 +144,7 @@ async fn build_history_confirmations_show_activation_and_rollback_details() {
     let mut snapshot = history::Snapshot::default();
     let inactive_path = "/nix/store/inactive-system";
     snapshot.targets.push(history::Target {
+        kernel_version: None,
         store_path: "/nix/store/active-system".into(),
         builds: Vec::new(),
         system: SystemTarget {
@@ -152,6 +154,7 @@ async fn build_history_confirmations_show_activation_and_rollback_details() {
         },
     });
     snapshot.targets.push(history::Target {
+        kernel_version: None,
         store_path: inactive_path.into(),
         builds: ["main", "stable"]
             .map(|branch| {

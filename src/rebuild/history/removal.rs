@@ -192,7 +192,7 @@ mod tests {
         }
 
         let profile = directory.join("system");
-        let generation = directory.join("system-40-link");
+        let generation = directory.join("system-1-link");
         let current = directory.join("current-system");
         let booted = directory.join("booted-system");
         symlink(&output, &generation)?;

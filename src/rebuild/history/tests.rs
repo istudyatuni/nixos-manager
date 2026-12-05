@@ -2,6 +2,34 @@ use std::os::unix::fs::symlink;
 
 use super::*;
 
+#[test]
+fn history_uses_generation_kernel_versions_and_falls_back_to_unambiguous_modules() -> io::Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let mut target = Target::new(temp.path());
+    let modules = temp.path().join("kernel-modules/lib/modules");
+    fs::create_dir_all(modules.join("6.1.1-custom"))?;
+    let versions = kernel::parse_versions(
+        br#"[
+        {"generation":1,"kernelVersion":"6.1.2","current":false},
+        {"generation":3,"kernelVersion":"Unknown\n"},
+        {"generation":2}
+    ]"#,
+    );
+    assert_eq!(
+        kernel::version_for(&target, &versions).as_deref(),
+        Some("6.1.1-custom")
+    );
+    target.system.generations = vec![3, 2, 1];
+    assert_eq!(
+        kernel::version_for(&target, &versions).as_deref(),
+        Some("6.1.2")
+    );
+    fs::create_dir(modules.join("6.1.3"))?;
+    assert_eq!(kernel::version_for(&target, &BTreeMap::new()), None);
+    Ok(())
+}
+
 fn build_source(branch: &str, revision: &str) -> Source {
     Source::Built {
         branch: Some(branch.into()),
@@ -275,13 +303,13 @@ fn system_deletion_protects_the_profile_and_keeps_a_running_generation() -> io::
     let b = directory.join("output-b");
     fs::create_dir(&a)?;
     fs::create_dir(&b)?;
-    for (number, build) in [(40, &a), (41, &b), (42, &a)] {
+    for (number, build) in [(1, &a), (2, &b), (3, &a)] {
         symlink(build, directory.join(format!("system-{number}-link")))?;
     }
     let profile = directory.join("system");
     let current = directory.join("current-system");
     let booted = directory.join("booted-system");
-    symlink("system-42-link", &profile)?;
+    symlink("system-3-link", &profile)?;
     symlink(&a, &current)?;
     symlink(&a, &booted)?;
     let discover = || {
@@ -290,24 +318,21 @@ fn system_deletion_protects_the_profile_and_keeps_a_running_generation() -> io::
         })
     };
     let old = Generation {
-        number: 40,
+        number: 1,
         path: a.clone(),
     };
     let new = Generation {
-        number: 42,
+        number: 3,
         path: a.clone(),
     };
-    let wrong_path = Generation {
-        number: 40,
-        path: b,
-    };
+    let wrong_path = Generation { number: 1, path: b };
     let system = discover();
     assert!(system.can_remove_generations(&[&old]));
     assert!(!system.can_remove_generations(&[&new]));
     assert!(!system.can_remove_generations(&[&wrong_path]));
 
     fs::remove_file(&profile)?;
-    symlink("system-41-link", &profile)?;
+    symlink("system-2-link", &profile)?;
     let system = discover();
     assert!(system.can_remove_generations(&[&old]));
     assert!(system.can_remove_generations(&[&new]));

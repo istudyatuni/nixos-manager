@@ -108,15 +108,16 @@ async fn build_history_menu_requires_a_repository_and_shows_system_configuration
     let mut snapshot = history::Snapshot::default();
     snapshot
         .targets
-        .extend((42..57).map(|number| history::Target {
+        .extend((1..=9).map(|number| history::Target {
+            kernel_version: (number == 1).then(|| "6.1.2".into()),
             store_path: format!("/nix/store/example-{number}").into(),
             builds: Vec::new(),
             system: SystemTarget {
                 generations: vec![number],
-                profile_selected: number == 42,
-                selected_generation: (number == 42).then_some(number),
-                active: number == 42,
-                booted: number == 42,
+                profile_selected: number == 1,
+                selected_generation: (number == 1).then_some(number),
+                active: number == 1,
+                booted: number == 1,
             },
         }));
     let _ = app.update(Message::HistoryLoaded(app.history_generation, snapshot));
@@ -125,6 +126,12 @@ async fn build_history_menu_requires_a_repository_and_shows_system_configuration
     let compact = Size::new(560.0 / 1.5, 420.0 / 1.5);
     let mut view = app.view();
     let labels = layout(&mut view, &renderer, compact).2;
+    assert!(
+        labels
+            .text
+            .iter()
+            .any(|(label, _)| label.contains("Ядро Linux") && label.contains("6.1.2"))
+    );
     let (viewport, _) = labels.scroll_viewport.expect("scrollable build history");
     let last_generation = labels.focusables.last().expect("selectable generation");
     assert!(last_generation.y > viewport.y + viewport.height);
@@ -331,11 +338,12 @@ async fn build_history_copies_paths_generations_and_build_details() {
     let _ = app.update(Message::Overview(overview::Message::OpenBuildHistory));
     let mut snapshot = history::Snapshot::default();
     snapshot.targets.push(history::Target {
+        kernel_version: None,
         store_path: store_path.into(),
         builds: vec![build],
         system: SystemTarget {
-            generations: vec![42, 41],
-            selected_generation: Some(42),
+            generations: vec![3, 2],
+            selected_generation: Some(3),
             profile_selected: true,
             active: true,
             booted: true,
@@ -373,8 +381,8 @@ async fn build_history_copies_paths_generations_and_build_details() {
 
     for (index, fragments) in [
         vec![store_path],
-        vec!["generation", "42"],
-        vec!["generation", "41"],
+        vec!["generation", "3"],
+        vec!["generation", "2"],
         vec![&built_at, "main", &revision[..8]],
     ]
     .into_iter()

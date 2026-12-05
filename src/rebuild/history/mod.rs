@@ -22,6 +22,7 @@ use crate::config::{prepare_json, read_json};
 const VERSION: u32 = 1;
 const HISTORY_FILE: &str = "history.json";
 const AUTO_ROOTS: &str = "/nix/var/nix/gcroots/auto";
+mod kernel;
 mod removal;
 pub(super) use nixos_manager_apply_protocol::system::{current_system, resolve_system};
 pub use removal::{Removal, remove};
@@ -163,6 +164,7 @@ impl Snapshot {
 #[derive(Clone)]
 pub struct Target {
     pub store_path: PathBuf,
+    pub kernel_version: Option<String>,
     pub builds: Vec<Build>,
     pub system: SystemTarget,
 }
@@ -171,6 +173,7 @@ impl Target {
     fn new(store_path: &Path) -> Self {
         Self {
             store_path: store_path.to_owned(),
+            kernel_version: None,
             builds: Vec::new(),
             system: SystemTarget::default(),
         }
@@ -436,9 +439,8 @@ impl History {
             .into_iter()
             .map(|(store_path, system)| {
                 let target = Target {
-                    store_path: store_path.clone(),
-                    builds: Vec::new(),
                     system,
+                    ..Target::new(&store_path)
                 };
                 (store_path, target)
             })
@@ -514,7 +516,23 @@ impl History {
     }
 }
 
-pub fn snapshot() -> Snapshot {
+pub async fn snapshot(runner: crate::command_runner::CommandRunner) -> Snapshot {
+    let versions = kernel::generation_versions(&runner).await;
+    tokio::task::spawn_blocking(move || {
+        let mut snapshot = read_snapshot();
+        for target in &mut snapshot.targets {
+            target.kernel_version = kernel::version_for(target, &versions);
+        }
+        snapshot
+    })
+    .await
+    .unwrap_or_else(|_| Snapshot {
+        unavailable: true,
+        ..Snapshot::default()
+    })
+}
+
+fn read_snapshot() -> Snapshot {
     match Session::open() {
         Ok(session) => session.snapshot(),
         Err(error) => {

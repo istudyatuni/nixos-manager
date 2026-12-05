@@ -18,6 +18,7 @@ history-booted-help = NixOS booted into this configuration for the current sessi
 history-system-profile = system profile
 history-system-profile-help = The NixOS system profile points to this configuration. It usually boots by default. The bootloader determines which configuration starts on reboot.
 history-generation = generation { $number }
+history-kernel-version = Linux kernel { $version }
 history-activate = Activate
 history-activate-confirm = Activate this configuration?
 history-activation-warning = Activation lasts until reboot. The bootloader settings will remain in effect.

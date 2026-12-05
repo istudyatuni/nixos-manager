@@ -28,10 +28,11 @@ async fn build_history_marks_system_generations_and_app_builds_independently() {
     });
     let mut snapshot = history::Snapshot::default();
     snapshot.targets.push(history::Target {
+        kernel_version: None,
         store_path: path.into(),
         builds: builds.into(),
         system: SystemTarget {
-            generations: vec![42],
+            generations: vec![3],
             ..SystemTarget::default()
         },
     });
@@ -108,7 +109,7 @@ async fn build_history_marks_system_generations_and_app_builds_independently() {
     assert!(matches!(
         marked.as_slice(),
         [history::Removal::Generation(generation), history::Removal::Build { path: build_path, id }]
-            if generation.number == 42 && generation.path == std::path::Path::new(path)
+            if generation.number == 3 && generation.path == std::path::Path::new(path)
                 && build_path == std::path::Path::new(path) && id == "gen-two"
     ));
 }
@@ -129,12 +130,13 @@ async fn build_history_toggles_removal_for_an_old_duplicate_generation() {
     app.set_language(LanguagePreference::Russian);
     let mut snapshot = history::Snapshot::default();
     snapshot.targets.push(history::Target {
+        kernel_version: None,
         store_path: "/nix/store/active-system".into(),
         builds: Vec::new(),
         system: SystemTarget {
-            generations: vec![42, 40],
+            generations: vec![3, 1],
             profile_selected: true,
-            selected_generation: Some(42),
+            selected_generation: Some(3),
             active: true,
             booted: true,
         },
@@ -253,7 +255,7 @@ async fn build_history_toggles_removal_for_an_old_duplicate_generation() {
         else {
             panic!("expected a removal toggle");
         };
-        assert_eq!(removal.generation().unwrap().number, 40);
+        assert_eq!(removal.generation().unwrap().number, 1);
         let _ = state.update(message.clone(), Some(&snapshot), false, true);
     }
     assert!(matches!(
@@ -279,7 +281,7 @@ async fn build_history_toggles_removal_for_an_old_duplicate_generation() {
     ));
     assert!(matches!(
         state.update(build_history::Message::Remove, Some(&snapshot), false, true),
-        build_history::Action::Remove(marked) if marked.len() == 1 && marked[0].generation().unwrap().number == 40
+        build_history::Action::Remove(marked) if marked.len() == 1 && marked[0].generation().unwrap().number == 1
     ));
     assert!(matches!(
         state.update(
@@ -323,7 +325,7 @@ async fn build_history_toggles_removal_for_an_old_duplicate_generation() {
         panic!("expected a removal toggle");
     };
     let _ = state.update(message.clone(), Some(&snapshot), false, true);
-    snapshot.targets[0].system.generations = vec![42];
+    snapshot.targets[0].system.generations = vec![3];
     state.set_snapshot(&app.i18n, &snapshot);
     assert!(matches!(
         state.update(build_history::Message::Remove, Some(&snapshot), false, true),

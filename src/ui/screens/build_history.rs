@@ -390,6 +390,7 @@ fn list<'a>(
 #[derive(Clone, Default)]
 struct TargetDetails {
     path: Content,
+    kernel_version: Option<String>,
     entries: Vec<EntryDetails>,
     booted: bool,
     profile_selected: bool,
@@ -417,6 +418,7 @@ impl TargetDetails {
         });
         Self {
             path: Content::with_text(&target.store_path.to_string_lossy()),
+            kernel_version: target.kernel_version.clone(),
             entries: generations.chain(builds).collect(),
             booted: system.booted,
             profile_selected: system.profile_selected,
@@ -444,6 +446,15 @@ impl TargetDetails {
             });
         let heading = row![path, activation].align_y(Center).spacing(spacing::MD);
         let mut details = column![heading].spacing(spacing::SM).width(Fill);
+        if let Some(version) = &self.kernel_version {
+            let mut args = FluentArgs::new();
+            args.set("version", version.as_str());
+            details = details.push(
+                text(i18n.with_args("history-kernel-version", &args))
+                    .size(13)
+                    .color(colors::TEXT_MUTED),
+            );
+        }
         if active || self.booted {
             let statuses = row![
                 active.then(|| caption_with_help(

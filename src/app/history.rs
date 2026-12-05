@@ -29,18 +29,9 @@ impl App {
         self.history = None;
         self.history_generation += 1;
         let generation = self.history_generation;
-        Task::perform(
-            async {
-                tokio::task::spawn_blocking(history::snapshot)
-                    .await
-                    .unwrap_or_else(|_| {
-                        let mut snapshot = history::Snapshot::default();
-                        snapshot.unavailable = true;
-                        snapshot
-                    })
-            },
-            move |snapshot| Message::HistoryLoaded(generation, snapshot),
-        )
+        Task::perform(history::snapshot(self.commands.clone()), move |snapshot| {
+            Message::HistoryLoaded(generation, snapshot)
+        })
     }
 
     pub(super) fn history_loaded(&mut self, generation: u64, snapshot: history::Snapshot) {

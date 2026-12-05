@@ -18,6 +18,7 @@ history-booted-help = С этой конфигурацией загрузилс�
 history-system-profile = системный профиль
 history-system-profile-help = На эту конфигурацию указывает системный профиль NixOS. Обычно она загружается по умолчанию. Фактический выбор при перезагрузке определяет загрузчик.
 history-generation = поколение { $number }
+history-kernel-version = Ядро Linux { $version }
 history-activate = Активировать
 history-activate-confirm = Активировать эту конфигурацию?
 history-activation-warning = Активация действует до перезагрузки. Настройки загрузчика сохранятся.
