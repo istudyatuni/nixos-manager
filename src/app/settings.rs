@@ -24,6 +24,28 @@ impl App {
                 settings::Action::LookupBranches(remote) => {
                     return self.lookup_settings_branches(remote);
                 }
+                settings::Action::RemoveBranches {
+                    repository,
+                    path,
+                    names,
+                } => {
+                    let path = self
+                        .home
+                        .as_deref()
+                        .and_then(|home| config::absolute_repo_path(&path, home).ok());
+                    let runner = self.commands.clone();
+                    return Task::perform(
+                        async move {
+                            match path {
+                                Some(path) => {
+                                    git::remove_branches(&runner, &path, &repository, &names).await
+                                }
+                                None => false,
+                            }
+                        },
+                        Message::SettingsBranchesRemoved,
+                    );
+                }
                 settings::Action::PreviewLanguage(language) => self.set_language(language),
                 settings::Action::Save(draft) => return self.save_settings(draft),
             }
@@ -68,8 +90,8 @@ impl App {
             let (task, handle) = Task::perform(
                 async move {
                     match worktree.await {
-                        Some(path) => git::read_branches(&runner, &path).await.unwrap_or_default(),
-                        None => Vec::new(),
+                        Some(path) => git::read_branches(&runner, &path).await.ok(),
+                        None => None,
                     }
                 },
                 move |branches| Message::SettingsLocalBranches(generation, branches),
@@ -112,11 +134,24 @@ impl App {
     pub(super) fn settings_local_branches_loaded(
         &mut self,
         generation: u64,
-        branches: Vec<git::Branch>,
+        branches: Option<Vec<git::Branch>>,
     ) {
         if let Screen::Settings(state) = &mut self.screen {
             state.local_branches_finished(generation, branches);
         }
+    }
+
+    pub(super) fn settings_branches_removed(&mut self, success: bool) -> Task<Message> {
+        if let Screen::Settings(state) = &mut self.screen
+            && state.removing_branches()
+        {
+            state.branch_removal_finished(success);
+            return Task::batch([
+                self.lookup_settings_branches(None),
+                self.finish_pending_close(),
+            ]);
+        }
+        Task::none()
     }
 
     pub(super) fn settings_remote_refs_loaded(

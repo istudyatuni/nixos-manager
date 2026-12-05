@@ -84,7 +84,8 @@ pub enum Message {
     Settings(settings_screen::Message),
     FocusDialogInput(bool),
     DismissDialog,
-    SettingsLocalBranches(u64, Vec<git::Branch>),
+    SettingsLocalBranches(u64, Option<Vec<git::Branch>>),
+    SettingsBranchesRemoved(bool),
     SettingsRemoteRefs(u64, Result<git::RemoteRefs, git::RemoteBranchesError>),
     Loaded(
         Result<Option<Config>, LoadError>,
@@ -473,6 +474,9 @@ impl App {
             Message::SettingsLocalBranches(generation, branches) => {
                 self.settings_local_branches_loaded(generation, branches);
             }
+            Message::SettingsBranchesRemoved(success) => {
+                return self.settings_branches_removed(success);
+            }
             Message::SettingsRemoteRefs(generation, result) => {
                 return self.settings_remote_refs_loaded(generation, result);
             }
@@ -499,6 +503,7 @@ impl App {
         self.store_maintenance.running()
             || self.download.is_running()
             || self.rebuild.as_ref().is_some_and(rebuild::Run::is_running)
+            || matches!(&self.screen, Screen::Settings(state) if state.removing_branches())
             || matches!(&self.screen, Screen::BuildHistory(state) if state.removing())
     }
 
@@ -509,7 +514,9 @@ impl App {
         if matches!(&self.screen, Screen::CacheSettings(state) if state.busy()) {
             return Task::none();
         }
-        if matches!(&self.screen, Screen::BuildHistory(state) if state.removing()) {
+        if matches!(&self.screen, Screen::BuildHistory(state) if state.removing())
+            || matches!(&self.screen, Screen::Settings(state) if state.removing_branches())
+        {
             return Task::none();
         }
         if let Some(run) = &mut self.store_maintenance.active {

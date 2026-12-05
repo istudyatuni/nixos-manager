@@ -6,7 +6,7 @@ mod worktree;
 
 pub use branches::{
     Branch, RemoteBranchesError, RemoteRefs, branch_names, read_branches, remote_branches,
-    remote_head,
+    remote_head, remove_branches,
 };
 pub use command::available;
 pub use download::download;

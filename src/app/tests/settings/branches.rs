@@ -131,7 +131,7 @@ async fn settings_open_the_branch_picker_without_requesting_remote_branches() {
     assert_eq!(app.update(Message::OpenSettings).units(), 1);
     let _ = app.update(Message::SettingsLocalBranches(
         app.settings_lookup_generation,
-        Vec::new(),
+        Some(Vec::new()),
     ));
 
     let renderer = headless().await;
@@ -180,7 +180,7 @@ async fn settings_load_github_branches_from_the_button_next_to_the_input() {
     assert_eq!(app.update(Message::OpenSettings).units(), 1);
     let _ = app.update(Message::SettingsLocalBranches(
         app.settings_lookup_generation,
-        Vec::new(),
+        Some(Vec::new()),
     ));
 
     let renderer = headless().await;
@@ -197,7 +197,10 @@ async fn settings_load_github_branches_from_the_button_next_to_the_input() {
             .unwrap();
         let icon = labels.bounds(icon::glyph("cloud_download"));
         let position = icon.center();
-        assert!(icon.x > branch_input.x + branch_input.width);
+        let trash = labels.bounds(icon::glyph("trash"));
+        assert!(trash.x > branch_input.x + branch_input.width);
+        assert!(icon.x > trash.x + trash.width);
+        assert!((trash.center_y() - branch_input.center_y()).abs() < 1.0);
         assert!((position.y - branch_input.center_y()).abs() < 1.0);
 
         let root = Layout::new(&node);

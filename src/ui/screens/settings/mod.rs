@@ -24,6 +24,7 @@ use crate::{
     },
 };
 
+mod branch_removal;
 mod repository_input;
 use repository_input::RepositoryInput;
 
@@ -42,6 +43,9 @@ pub enum Message {
     FlakeDirectoryChanged(String),
     InputFocused,
     LoadRemoteBranches,
+    OpenBranchRemoval,
+    ToggleBranchRemoval(String),
+    RemoveBranches,
     Cancel,
     BackdropPressed,
     Save,
@@ -53,6 +57,11 @@ pub enum Action {
     LookupBranches(Option<RemoteQuery>),
     PreviewLanguage(LanguagePreference),
     Save(Config),
+    RemoveBranches {
+        repository: String,
+        path: PathBuf,
+        names: Vec<String>,
+    },
 }
 
 pub struct BranchLookup {
@@ -101,7 +110,8 @@ pub struct State {
     token_invalid: bool,
     branch_invalid: bool,
     show_access_errors: bool,
-    local: Lookup<Vec<Branch>>,
+    local: Lookup<Option<Vec<Branch>>>,
+    removal: Option<branch_removal::Dialog>,
     remote: Lookup<Result<RemoteRefs, RemoteBranchesError>, RemoteQuery>,
     remote_access_confirmed: bool,
     branch_names: Vec<String>,
@@ -126,6 +136,7 @@ impl State {
             saving: false,
             git_available,
             local: Lookup::Pending,
+            removal: None,
             remote: Lookup::Pending,
             remote_access_confirmed: false,
             branch_names: Vec::new(),
@@ -309,14 +320,17 @@ impl State {
     }
 
     pub fn open_branch_picker(&self) -> Task<Message> {
-        if self.branch_names.is_empty() || self.saving {
+        if self.branch_names.is_empty() || self.saving || self.removal.is_some() {
             return Task::none();
         }
         iced::advanced::widget::operate(repository_input::OpenBranchPicker).discard()
     }
 
-    pub fn local_branches_finished(&mut self, id: u64, branches: Vec<Branch>) {
+    pub fn local_branches_finished(&mut self, id: u64, branches: Option<Vec<Branch>>) {
         if self.local.finish(id, branches) {
+            if let Some(dialog) = &mut self.removal {
+                dialog.reconcile(&self.local, self.draft.branch.trim());
+            }
             self.update_branch_names();
         }
     }
@@ -348,6 +362,9 @@ impl State {
             && let Some(branch) = &remote.default_branch
         {
             self.draft.branch.clone_from(branch);
+            if let Some(dialog) = &mut self.removal {
+                dialog.reconcile(&self.local, branch);
+            }
             self.branch_invalid = false;
             self.auto_branch = true;
         }
@@ -359,7 +376,7 @@ impl State {
 
     fn update_branch_names(&mut self) {
         let local = match &self.local {
-            Lookup::Finished(branches) => branches.as_slice(),
+            Lookup::Finished(Some(branches)) => branches.as_slice(),
             _ => &[],
         };
         let remote = match &self.remote {
@@ -406,7 +423,19 @@ impl State {
         if self.saving {
             return Action::None;
         }
+        if self.removal.is_some() {
+            return self.update_branch_removal(message, operation_idle);
+        }
         match message {
+            Message::OpenBranchRemoval => {
+                if self.can_open_branch_removal(operation_idle) {
+                    self.removal = Some(branch_removal::Dialog::default());
+                    self.refresh_local_branches();
+                    return Action::LookupBranches(None);
+                }
+                return Action::None;
+            }
+            Message::ToggleBranchRemoval(_) | Message::RemoveBranches => return Action::None,
             Message::Cancel => return Action::Close,
             Message::BackdropPressed => {
                 return if self.can_dismiss_from_backdrop() {
@@ -488,6 +517,9 @@ impl State {
             | Message::TokenBlurred
             | Message::BranchBlurred
             | Message::InputFocused
+            | Message::OpenBranchRemoval
+            | Message::ToggleBranchRemoval(_)
+            | Message::RemoveBranches
             | Message::LoadRemoteBranches
             | Message::Cancel
             | Message::BackdropPressed
@@ -497,6 +529,14 @@ impl State {
     }
 
     pub fn view<'a>(&'a self, i18n: &'a I18n, operation_idle: bool) -> Element<'a, Message> {
+        if let Some(dialog) = &self.removal {
+            return modal::dialog(
+                move || dialog.view(i18n, &self.local, self.draft.branch.trim(), operation_idle),
+                dialog
+                    .can_dismiss_from_backdrop()
+                    .then_some(Message::BackdropPressed),
+            );
+        }
         modal::dialog(
             move || self.panel(i18n, operation_idle),
             self.can_dismiss_from_backdrop()
@@ -605,9 +645,16 @@ impl State {
                 .then_some(Message::LoadRemoteBranches),
             buttons::secondary,
         );
+        let remove_branches = icon_button::view(
+            icon::trash(),
+            i18n.text("settings-branch-removal-tooltip"),
+            self.can_open_branch_removal(operation_idle)
+                .then_some(Message::OpenBranchRemoval),
+            buttons::secondary,
+        );
         let mut branch = field(
             i18n.text("settings-branch"),
-            row![branch_input.into_element(), load_branches]
+            row![branch_input.into_element(), remove_branches, load_branches]
                 .align_y(Center)
                 .spacing(spacing::SM),
         );

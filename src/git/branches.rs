@@ -20,7 +20,8 @@ use super::{
 
 #[derive(Clone)]
 pub struct Branch {
-    name: String,
+    pub name: String,
+    pub checked_out: bool,
     committed_at: Option<i64>,
 }
 
@@ -63,7 +64,7 @@ pub async fn read_branches(runner: &CommandRunner, path: &Path) -> Result<Vec<Br
             .env("GIT_NO_LAZY_FETCH", "1")
             .args([
                 "for-each-ref",
-                "--format=%(refname:strip=2)%09%(committerdate:unix)%09%(symref)",
+                "--format=%(refname:strip=2)%09%(committerdate:unix)%09%(if)%(worktreepath)%(then)1%(end)%09%(symref)",
                 "refs/heads",
             ]),
         Error::Inspect,
@@ -72,17 +73,45 @@ pub async fn read_branches(runner: &CommandRunner, path: &Path) -> Result<Vec<Br
     let branches = output
         .split(|&byte| byte == b'\n')
         .filter_map(|line| {
-            let (name, date) = std::str::from_utf8(line)
+            let (name, details) = std::str::from_utf8(line)
                 .ok()?
                 .strip_suffix('\t')?
                 .split_once('\t')?;
+            let (date, worktree) = details.split_once('\t')?;
             valid_branch(name).then(|| Branch {
                 name: name.to_owned(),
+                checked_out: worktree == "1",
                 committed_at: date.parse().ok(),
             })
         })
         .collect();
     Ok(branches)
+}
+
+pub async fn remove_branches(
+    runner: &CommandRunner,
+    path: &Path,
+    repository: &str,
+    names: &[String],
+) -> bool {
+    if names.is_empty()
+        || !names.iter().all(|name| valid_branch(name))
+        || super::check_worktree(runner, path, repository)
+            .await
+            .is_err()
+    {
+        return false;
+    }
+    runner
+        .output(
+            command()
+                .current_dir(path)
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .args(["branch", "--delete", "--"])
+                .args(names),
+        )
+        .await
+        .is_ok_and(|output| output.status.success())
 }
 
 pub async fn remote_branches(

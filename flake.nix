@@ -39,6 +39,7 @@
         env.NIXOS_MANAGER_PACKAGED = "1";
 
         nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
+        nativeCheckInputs = [ pkgs.git ];
         buildInputs = libraries;
 
         postPatch = ''
