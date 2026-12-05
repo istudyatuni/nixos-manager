@@ -227,12 +227,14 @@ async fn settings_load_github_branches_from_the_button_next_to_the_input() {
         messages
     };
 
+    assert!(!app.overview.journal_expanded);
     let messages = click_load(&app);
     assert!(matches!(
         messages.as_slice(),
         [Message::Settings(settings::Message::LoadRemoteBranches)]
     ));
     assert_eq!(app.update(messages.into_iter().next().unwrap()).units(), 1);
+    assert!(app.overview.journal_expanded);
     assert!(click_load(&app).is_empty());
     assert_eq!(
         app.update(Message::Settings(settings::Message::LoadRemoteBranches))
@@ -240,20 +242,26 @@ async fn settings_load_github_branches_from_the_button_next_to_the_input() {
         0
     );
 
+    let first_load = app.settings_lookup_generation;
     let _ = app.update(Message::SettingsRemoteRefs(
-        app.settings_lookup_generation,
+        first_load,
         Err(git::RemoteBranchesError::Network),
     ));
+    assert!(app.overview.journal_expanded);
     let messages = click_load(&app);
     assert_eq!(messages.len(), 1);
     assert_eq!(app.update(messages.into_iter().next().unwrap()).units(), 1);
 
+    let refs = git::RemoteRefs {
+        branches: Some(Vec::new()),
+        default_branch: Some("main".into()),
+    };
+    let _ = app.update(Message::SettingsRemoteRefs(first_load, Ok(refs.clone())));
+    assert!(app.overview.journal_expanded);
     let _ = app.update(Message::SettingsRemoteRefs(
         app.settings_lookup_generation,
-        Ok(git::RemoteRefs {
-            branches: Some(Vec::new()),
-            default_branch: Some("main".into()),
-        }),
+        Ok(refs),
     ));
+    assert!(!app.overview.journal_expanded);
     assert!(click_load(&app).is_empty());
 }

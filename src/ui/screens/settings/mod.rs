@@ -304,6 +304,10 @@ impl State {
         };
     }
 
+    pub fn remote_branch_load_running(&self, id: u64) -> bool {
+        matches!(self.remote, Lookup::Running { id: current, query: RemoteQuery::Branches, .. } if current == id)
+    }
+
     pub fn local_branches_finished(&mut self, id: u64, branches: Vec<Branch>) {
         if self.local.finish(id, branches) {
             self.update_branch_names();

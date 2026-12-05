@@ -101,6 +101,9 @@ impl App {
             )
             .abortable();
             state.remote_lookup_started(generation, query, handle);
+            if query == settings::RemoteQuery::Branches {
+                self.overview.set_journal_expanded(true);
+            }
             tasks.push(task);
         }
         Task::batch(tasks)
@@ -122,10 +125,13 @@ impl App {
         result: Result<git::RemoteRefs, git::RemoteBranchesError>,
     ) -> Task<Message> {
         let can_save = !self.is_busy();
-        if let Screen::Settings(state) = &mut self.screen
-            && let Some(draft) = state.remote_lookup_finished(generation, result, can_save)
-        {
-            return self.save_settings(draft);
+        if let Screen::Settings(state) = &mut self.screen {
+            if result.is_ok() && state.remote_branch_load_running(generation) {
+                self.overview.set_journal_expanded(false);
+            }
+            if let Some(draft) = state.remote_lookup_finished(generation, result, can_save) {
+                return self.save_settings(draft);
+            }
         }
         Task::none()
     }
