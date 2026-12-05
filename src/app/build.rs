@@ -50,7 +50,7 @@ impl App {
         self.rebuild = Some(rebuild::Run::new(steps, ready));
         self.history_generation += 1;
         self.history_refreshing = false;
-        self.overview.journal_expanded = true;
+        self.overview.set_journal_expanded(true);
         if clear {
             self.clear_journal();
         }
@@ -92,7 +92,7 @@ impl App {
                 }
                 rebuild::Event::Finished(outcome) => {
                     if outcome.is_ok() {
-                        self.overview.journal_expanded = false;
+                        self.overview.set_journal_expanded(false);
                     }
                     if !run.ready && matches!(outcome, Err(rebuild::Error::BuildResult)) {
                         self.built = None;

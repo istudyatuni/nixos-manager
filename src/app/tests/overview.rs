@@ -131,8 +131,8 @@ async fn journal_icons_keep_alignment_and_show_tooltips_above() {
             .filter(|bounds| bounds.size() == Size::new(34.0, 34.0))
             .collect();
         controls.dedup();
-        let [toggle, interrupt, copy, clear] = controls.as_slice() else {
-            panic!("Expected four journal icon buttons, found {controls:?}");
+        let [toggle, interrupt, search, copy, clear] = controls.as_slice() else {
+            panic!("Expected five journal icon buttons, found {controls:?}");
         };
         let heading = labels.bounds("Логи");
         let chevron = labels.bounds(icon::glyph(if expanded {
@@ -147,7 +147,8 @@ async fn journal_icons_keep_alignment_and_show_tooltips_above() {
         assert!((interrupt.center_x() - size.width / 2.0).abs() < 1.0);
         assert!(toggle.x + toggle.width <= heading.x);
         assert!(heading.x + heading.width <= interrupt.x);
-        assert!(interrupt.x + interrupt.width <= copy.x);
+        assert!(interrupt.x + interrupt.width <= search.x);
+        assert!(search.x + search.width <= copy.x);
         assert!(copy.x + copy.width <= clear.x);
         assert!(clear.x + clear.width < size.width);
 
@@ -157,6 +158,7 @@ async fn journal_icons_keep_alignment_and_show_tooltips_above() {
         for (bounds, label) in controls.iter().zip([
             toggle_label,
             "Прервать",
+            "Поиск по логам (Ctrl+F)",
             "Скопировать логи",
             "Очистить логи",
         ]) {
@@ -232,4 +234,110 @@ async fn compact_overview_keeps_actions_menu_to_the_left_of_download() {
     let download = labels.bounds(&app.i18n.text("overview-download"));
     assert!(trigger.x + trigger.width <= download.x);
     assert!(trigger.y <= download.center().y && download.center().y <= trigger.y + trigger.height);
+}
+
+#[tokio::test]
+async fn journal_search_input_keeps_its_width_when_the_match_number_grows() {
+    use crate::{command_runner::LogLine, ui::screens::overview::SearchAction};
+
+    let renderer = headless().await;
+    for size in [Size::new(800.0, 540.0), Size::new(373.0, 280.0)] {
+        let mut app = boot_with_cache(Ok(None));
+        app.overview.append_journal([LogLine {
+            generation: 0,
+            is_command: false,
+            text: "x".repeat(10),
+        }]);
+        let search = |action| Message::Overview(overview::Message::SearchJournal(action));
+        let _ = app.update(search(SearchAction::Open));
+        let _ = app.update(search(SearchAction::Query("x".into())));
+        for _ in 1..9 {
+            let _ = app.update(search(SearchAction::Next));
+        }
+        let before = layout(&mut app.view(), &renderer, size).2;
+        let _ = app.update(search(SearchAction::Next));
+        let after = layout(&mut app.view(), &renderer, size).2;
+        for (layout, expected) in [(&before, "9 / 10"), (&after, "10 / 10")] {
+            assert!(
+                layout
+                    .text
+                    .iter()
+                    .any(|(label, _)| { label.replace(['\u{2068}', '\u{2069}'], "") == expected })
+            );
+        }
+        assert_eq!(before.inputs[0], after.inputs[0]);
+        assert_eq!(
+            before.bounds(icon::glyph("chevron_down")),
+            after.bounds(icon::glyph("chevron_down"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn journal_search_scrolls_to_each_match_in_a_wrapped_line() {
+    use crate::{
+        command_runner::LogLine,
+        ui::{screens::overview::SearchAction, style::spacing},
+    };
+    let mut app = boot_with_cache(Ok(None));
+    app.overview.append_journal([LogLine {
+        generation: 0,
+        is_command: false,
+        text: format!("start {} START", "word ".repeat(1200)),
+    }]);
+    let search = |action| Message::Overview(overview::Message::SearchJournal(action));
+    let renderer = headless().await;
+    let size = Size::new(800.0, 540.0);
+    let mut tree = layout(&mut app.view(), &renderer, size).0;
+    let mut render = |app: &crate::app::App| {
+        let mut view = app.view();
+        let widget = view.as_widget_mut();
+        tree.diff(&*widget);
+        let limits = iced::advanced::layout::Limits::new(Size::ZERO, size);
+        let node = widget.layout(&mut tree, &renderer, &limits);
+        let mut labels = super::support::Labels::default();
+        widget.operate(&mut tree, Layout::new(&node), &renderer, &mut labels);
+        labels
+    };
+
+    let _ = app.update(search(SearchAction::Open));
+    assert!(app.overview.journal_expanded);
+    let opened = render(&app);
+    let input = opened.inputs[0];
+    let (viewport, _) = opened.scroll_viewport.unwrap();
+    assert!(input.y >= opened.bounds(icon::glyph("search")).y);
+    assert!(input.y + input.height <= viewport.y);
+    let button = |name| {
+        let center = opened.bounds(icon::glyph(name)).center();
+        opened
+            .containers
+            .iter()
+            .find(|bounds| bounds.center() == center && bounds.width == bounds.height)
+            .unwrap()
+    };
+    let next = button("chevron_down");
+    let close = button("close");
+    let (_, count) = opened
+        .text
+        .iter()
+        .find(|(label, _)| label.contains(" / "))
+        .unwrap();
+    assert_eq!(input.x, viewport.x + spacing::SM);
+    assert!(input.x + input.width < next.x);
+    assert_eq!(count.x - (next.x + next.width), spacing::MD);
+    assert!(count.x + count.width < close.x);
+    assert_eq!(
+        close.x + close.width,
+        viewport.x + viewport.width - spacing::SM
+    );
+
+    let _ = app.update(search(SearchAction::Query("start".into())));
+    assert_eq!(render(&app).scroll_viewport.unwrap().1.y, 0.0);
+    let _ = app.update(search(SearchAction::Next));
+    assert!(render(&app).scroll_viewport.unwrap().1.y > viewport.height);
+    let _ = app.update(search(SearchAction::Previous));
+    assert_eq!(render(&app).scroll_viewport.unwrap().1.y, 0.0);
+
+    let _ = app.update(search(SearchAction::Close));
+    assert!(render(&app).inputs.is_empty());
 }

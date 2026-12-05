@@ -26,6 +26,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 fluent-bundle.workspace = true
 iced.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "unicode-case"] }
 include_dir.workspace = true
 nixos-manager-apply-protocol.workspace = true
 rustix.workspace = true

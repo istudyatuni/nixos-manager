@@ -12,8 +12,10 @@ use iced::{
 
 use crate::{
     command_runner::{COMMAND_PROMPT, LogLine},
-    ui::style::colors,
+    ui::style::{colors, spacing},
 };
+
+use super::search::Search;
 
 const LOG_CAPACITY: usize = 10_000;
 const FONT_SIZE: Pixels = Pixels(13.0);
@@ -26,6 +28,7 @@ pub(super) struct Log {
     laid_out: usize,
     width: f32,
     bottom: f64,
+    pub(super) search: Option<Search>,
     selection: Option<(Position, Position)>,
     draw_origin: Option<Point>,
     drawn_lines: Vec<usize>,
@@ -61,6 +64,7 @@ impl Log {
     }
 
     pub(super) fn append(&mut self, lines: impl IntoIterator<Item = LogLine>) {
+        let old_len = self.lines.len();
         self.lines.extend(lines.into_iter().map(|line| Line {
             text: line.text,
             is_command: line.is_command,
@@ -71,6 +75,13 @@ impl Log {
         let excess = self.lines.len().saturating_sub(LOG_CAPACITY);
         self.lines.drain(..excess);
         self.first += excess;
+        if let Some(search) = &mut self.search {
+            search.discard_before(self.first);
+            let start = old_len.saturating_sub(excess);
+            for (index, line) in self.lines.range(start..).enumerate() {
+                search.scan(self.first + start + index, &line.text);
+            }
+        }
         self.laid_out = self.laid_out.saturating_sub(excess);
         if excess > 0 {
             self.invalidate_drawn();
@@ -118,6 +129,34 @@ impl Log {
         }
         self.laid_out = self.lines.len();
         (self.bottom - self.top()) as f32
+    }
+
+    pub(super) fn set_query(&mut self, query: String) {
+        let mut search = Search::new(query);
+        for (index, line) in self.lines.iter().enumerate() {
+            search.scan(self.first + index, &line.text);
+        }
+        self.search = Some(search);
+    }
+
+    /// Called after layout so wrapped matches use their actual visual row.
+    pub(super) fn take_search_target(&mut self) -> Option<f32> {
+        let search = self.search.as_mut()?;
+        if !std::mem::take(&mut search.reveal) {
+            return None;
+        }
+        let found = search.selected()?;
+        let line = &self.lines[found.line - self.first];
+        let paragraph = line.paragraph.as_ref()?;
+        let run = paragraph.buffer().layout_runs().find(|run| {
+            run.glyphs
+                .iter()
+                .any(|g| (g.start..g.end).contains(&found.bytes.start))
+        });
+        let center = run.map_or(LINE_HEIGHT.0 / 2.0, |run| {
+            run.line_top + run.line_height / 2.0
+        });
+        Some((line.top - self.top()) as f32 + spacing::MD + center)
     }
 
     pub(super) fn select_all(&mut self) {
@@ -203,6 +242,10 @@ impl Log {
         let top = self.top();
         let selection = if focused { self.selection() } else { None };
 
+        let search = self
+            .search
+            .as_ref()
+            .filter(|search| search.selected().is_some());
         for (index, line) in self.lines.range_mut(start..).enumerate() {
             let y = bounds.y + (line.top - top) as f32;
             if y >= bottom {
@@ -210,40 +253,36 @@ impl Log {
             }
             let id = self.first + start + index;
             let paragraph = line.paragraph.as_ref().expect("laid-out log");
-            if let Some(Range { start, end }) = selection
-                && (start.line..=end.line).contains(&id)
-            {
-                let from = Cursor::new(0, if id == start.line { start.byte } else { 0 });
-                let to = Cursor::new(
-                    0,
-                    if id == end.line {
-                        end.byte
+            let position = Point::new(bounds.x, y);
+            let selected_bytes = selection
+                .as_ref()
+                .filter(|range| (range.start.line..=range.end.line).contains(&id))
+                .map(|range| {
+                    let from = if id == range.start.line {
+                        range.start.byte
+                    } else {
+                        0
+                    };
+                    let to = if id == range.end.line {
+                        range.end.byte
                     } else {
                         line.text.len()
-                    },
+                    };
+                    from..to
+                });
+            if search.is_some() || selected_bytes.is_some() {
+                draw_highlights(
+                    renderer,
+                    paragraph,
+                    position,
+                    visible,
+                    id,
+                    search,
+                    selected_bytes,
                 );
-                for run in paragraph.buffer().layout_runs() {
-                    if let Some((x, width)) = run.highlight(from, to)
-                        && let Some(bounds) = visible.intersection(&Rectangle {
-                            x: bounds.x + x,
-                            y: y + run.line_top,
-                            width,
-                            height: run.line_height,
-                        })
-                    {
-                        renderer.fill_quad(
-                            renderer::Quad {
-                                bounds,
-                                ..renderer::Quad::default()
-                            },
-                            colors::BORDER,
-                        );
-                    }
-                }
             }
             if !line.text.is_empty() {
                 // Draw the same shaped text that layout and selection use.
-                let position = Point::new(bounds.x, y);
                 let size = Size::new(bounds.width, paragraph.min_height());
                 let clip_bounds = Rectangle::new(position, size);
                 renderer.fill_paragraph(paragraph, position, colors::TEXT, clip_bounds);
@@ -286,6 +325,66 @@ impl Log {
     }
 }
 
+fn draw_highlights(
+    renderer: &mut Renderer,
+    paragraph: &Paragraph,
+    position: Point,
+    visible: Rectangle,
+    line: usize,
+    search: Option<&Search>,
+    selection: Option<Range<usize>>,
+) {
+    for run in paragraph.buffer().layout_runs() {
+        let y = position.y + run.line_top;
+        if y >= visible.y + visible.height {
+            break;
+        }
+        if y + run.line_height <= visible.y {
+            continue;
+        }
+        let mut highlight = |bytes: &Range<usize>, color| {
+            let from = Cursor::new(0, bytes.start);
+            let to = Cursor::new(0, bytes.end);
+            if let Some((x, width)) = run.highlight(from, to)
+                && let Some(bounds) = visible.intersection(&Rectangle {
+                    x: position.x + x,
+                    y,
+                    width,
+                    height: run.line_height,
+                })
+            {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        ..renderer::Quad::default()
+                    },
+                    color,
+                );
+            }
+        };
+        if let Some(search) = search {
+            // Bidirectional text can put the glyphs in a different order than their bytes.
+            let (start, end) = run
+                .glyphs
+                .iter()
+                .fold((usize::MAX, 0), |(start, end), glyph| {
+                    (start.min(glyph.start), end.max(glyph.end))
+                });
+            for (found, current) in search.matches_in(line, start..end) {
+                let color = if current {
+                    colors::HIGHLIGHT
+                } else {
+                    colors::BORDER_MUTED
+                };
+                highlight(&found.bytes, color);
+            }
+        }
+        if let Some(bytes) = &selection {
+            highlight(bytes, colors::BORDER);
+        }
+    }
+}
+
 fn log_text<T>(content: T, bounds: Size) -> text::Text<T> {
     text::Text {
         content,
@@ -297,5 +396,84 @@ fn log_text<T>(content: T, bounds: Size) -> text::Text<T> {
         align_y: alignment::Vertical::Top,
         shaping: text::Shaping::Auto,
         wrapping: text::Wrapping::WordOrGlyph,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(text: &str) -> LogLine {
+        LogLine {
+            generation: 0,
+            text: text.into(),
+            is_command: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn navigating_moves_the_strong_highlight_and_keeps_other_matches_dim() {
+        use iced::advanced::renderer::Headless;
+
+        let mut renderer =
+            <Renderer as Headless>::new(Font::DEFAULT, Pixels(13.0), Some("tiny-skia"))
+                .await
+                .expect("software renderer");
+        let mut log = Log::default();
+        log.append([line("hit HIT"), line("hit")]);
+        log.set_query("hit".into());
+        let size = Size::new(100, 40);
+        let viewport = Rectangle::with_size(Size::new(size.width as f32, size.height as f32));
+        log.layout(viewport.width);
+
+        let strong = colors::HIGHLIGHT.into_rgba8();
+        let dim = colors::BORDER_MUTED.into_rgba8();
+        for expected in [[strong, dim, dim], [dim, strong, dim], [dim, dim, strong]] {
+            renderer.reset(viewport);
+            log.draw(&mut renderer, viewport, viewport, false);
+            let pixels = renderer.screenshot(size, 1.0, colors::BG_DARK);
+            let mut highlights = Vec::new();
+            for y in [1, LINE_HEIGHT.0.ceil() as usize + 1] {
+                let width = size.width as usize;
+                let row = &pixels[4 * y * width..4 * (y + 1) * width];
+                let mut previous = None;
+                for pixel in row.chunks_exact(4) {
+                    if (pixel == strong || pixel == dim) && previous != Some(pixel) {
+                        highlights.push(pixel);
+                    }
+                    previous = Some(pixel);
+                }
+            }
+            assert_eq!(highlights, expected);
+            log.search.as_mut().unwrap().advance(true);
+        }
+    }
+
+    #[test]
+    fn search_tracks_literal_matches_as_the_journal_grows_and_trims() {
+        let mut log = Log::default();
+        log.append([line("Ж.ж. ж!")]);
+        log.set_query("ж.".into());
+        let search = log.search.as_mut().unwrap();
+        assert_eq!(search.count(), (1, 2));
+        search.advance(false);
+        assert_eq!(search.selected().unwrap().bytes, 3..6);
+        search.advance(true);
+        assert_eq!(search.count(), (1, 2));
+
+        log.append([line("Ж.")]);
+        let search = log.search.as_mut().unwrap();
+        search.advance(false);
+        assert_eq!(search.count(), (3, 3));
+        log.append((0..LOG_CAPACITY - 1).map(|_| line("")));
+        let search = log.search.as_ref().unwrap();
+        assert_eq!(search.count(), (1, 1));
+        assert_eq!(search.selected().unwrap().line, 1);
+        log.append([line("no match")]);
+        assert_eq!(log.search.as_ref().unwrap().count(), (0, 0));
+        log.append([line("ж.")]);
+        assert_eq!(log.search.as_ref().unwrap().count(), (1, 1));
+        log.set_query(String::new());
+        assert_eq!(log.search.as_ref().unwrap().count(), (0, 0));
     }
 }

@@ -1,15 +1,15 @@
 use fluent_bundle::FluentArgs;
 use iced::{
-    Center, Color, Element, Fill, Font, padding,
+    Center, Color, Element, Fill, FillPortion, Font, padding,
     widget::{column, container, row, text},
 };
 
-use super::{Message, State, selection};
+use super::{Message, SearchAction, State, selection};
 use crate::{
     i18n::I18n,
     rebuild::{Error, Run, Step},
     ui::{
-        components::{icon, icon_button},
+        components::{icon, icon_button, text_input::text_input},
         style::{buttons, colors, containers, spacing},
     },
 };
@@ -17,6 +17,7 @@ use crate::{
 mod output;
 
 pub(super) use output::Output;
+pub(super) const SEARCH_INPUT: &str = "journal-search";
 
 pub fn view<'a>(i18n: &I18n, run: Option<&Run>, state: &'a State) -> Element<'a, Message> {
     let has_journal = state.has_journal();
@@ -84,6 +85,12 @@ fn controls<'a>(
 
     let log_actions = row![
         icon_button::view(
+            icon::search(),
+            i18n.text("overview-search-journal"),
+            Some(Message::SearchJournal(SearchAction::Open)),
+            buttons::secondary,
+        ),
+        icon_button::view(
             icon::copy(),
             i18n.text("overview-copy-journal"),
             has_journal.then_some(Message::CopyJournal),
@@ -124,7 +131,58 @@ fn log<'a>(i18n: &I18n, state: &'a State) -> Element<'a, Message> {
         .into()
     };
 
-    container(log).width(Fill).style(containers::journal).into()
+    let toolbar = column![].push(state.journal.search_info().map(|(query, current, total)| {
+        search_bar(i18n, &query, current, total).map(Message::SearchJournal)
+    }));
+    container(column![toolbar, log])
+        .width(Fill)
+        .style(containers::journal)
+        .into()
+}
+
+fn search_bar(
+    i18n: &I18n,
+    query: &str,
+    current: usize,
+    total: usize,
+) -> Element<'static, SearchAction> {
+    let mut args = FluentArgs::new();
+    args.set("current", current.to_string());
+    args.set("total", total.to_string());
+    let controls = row![
+        text_input(&i18n.text("overview-search-placeholder"), query)
+            .id(SEARCH_INPUT)
+            .font(Font::MONOSPACE)
+            .width(FillPortion(3))
+            .on_input_maybe(Some(SearchAction::Query))
+            .on_submit_maybe((total > 0).then_some(SearchAction::Next)),
+        icon_button::view(
+            icon::chevron_up(),
+            i18n.text("overview-search-previous"),
+            (total > 0).then_some(SearchAction::Previous),
+            buttons::secondary,
+        ),
+        icon_button::view(
+            icon::chevron_down(),
+            i18n.text("overview-search-next"),
+            (total > 0).then_some(SearchAction::Next),
+            buttons::secondary,
+        ),
+        container(text(i18n.with_args("overview-search-count", &args)).size(13))
+            .width(Fill)
+            .padding(padding::left(spacing::SM)),
+        icon_button::close(
+            i18n.text("overview-search-close"),
+            Some(SearchAction::Close)
+        ),
+    ]
+    .align_y(Center)
+    .spacing(spacing::SM);
+    container(controls)
+        .width(Fill)
+        .padding(spacing::SM)
+        .style(containers::card)
+        .into()
 }
 
 pub(super) fn has_error(run: &Run) -> bool {

@@ -73,13 +73,16 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let node = self.scrollable.layout(tree, renderer, limits);
-        let log_top = self.log.borrow().top();
+        let mut log = self.log.borrow_mut();
+        let target = log.take_search_target();
+        let log_top = log.top();
         let content = &node.children()[0];
         let mut previous = self.position.previous.borrow_mut();
         let (old_node, discarded_height) = match previous.as_ref() {
             Some(old) => {
                 let old_content = &old.node.children()[0];
-                if old.node.size() == node.size()
+                if target.is_none()
+                    && old.node.size() == node.size()
                     && old_content.size() == content.size()
                     && old.log_top == log_top
                 {
@@ -98,6 +101,11 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
         // Iced stores the distance from the end. Read the position in the old
         // viewport before setting that distance for the new layout.
         let mut restore = Restore {
+            follow_end: log
+                .search
+                .as_ref()
+                .is_none_or(|search| search.selected().is_none()),
+            target_offset: target.map(|y| f64::from(y - node.size().height / 2.0)),
             max_offset: f64::from((content.size().height - node.size().height).max(0.0)),
             discarded_height,
             previous_offset: previous.as_ref().map(|snapshot| snapshot.offset),
@@ -171,6 +179,8 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
 }
 
 struct Restore {
+    follow_end: bool,
+    target_offset: Option<f64>,
     max_offset: f64,
     discarded_height: f64,
     previous_offset: Option<f64>,
@@ -195,7 +205,9 @@ impl Operation for Restore {
             .filter(|offset| offset.round() == f64::from(translation.y))
             .unwrap_or_else(|| f64::from(translation.y));
         let at_end = content_bounds.height - bounds.height - translation.y <= 0.5;
-        self.offset = if self.previous_offset.is_none() || at_end {
+        self.offset = if let Some(target) = self.target_offset {
+            target.clamp(0.0, self.max_offset)
+        } else if self.previous_offset.is_none() || (at_end && self.follow_end) {
             self.max_offset
         } else {
             (offset - self.discarded_height).clamp(0.0, self.max_offset)

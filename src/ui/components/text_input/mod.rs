@@ -28,6 +28,7 @@ pub struct TextInput<'a, Message> {
     value: String,
     on_input: Option<Box<dyn Fn(String) -> Message + 'a>>,
     on_submit: Option<Message>,
+    font: Option<Font>,
     secure: bool,
 }
 
@@ -46,6 +47,7 @@ pub fn text_input<'a, Message: Clone>(placeholder: &str, value: &str) -> TextInp
         value: value.to_owned(),
         on_input: None,
         on_submit: None,
+        font: None,
         secure: false,
     }
 }
@@ -86,6 +88,17 @@ impl<'a, Message: Clone> TextInput<'a, Message> {
         if invalid {
             self.inner = self.inner.style(inputs::invalid_input);
         }
+        self
+    }
+
+    pub fn id(mut self, id: impl Into<iced::widget::Id>) -> Self {
+        self.inner = self.inner.id(id);
+        self
+    }
+
+    pub fn font(mut self, font: Font) -> Self {
+        self.font = Some(font);
+        self.inner = self.inner.font(font);
         self
     }
 
@@ -194,7 +207,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
                     &history.value,
                     bounds,
                     position.x,
-                    renderer,
+                    self.font.unwrap_or_else(|| renderer.default_font()),
                     self.secure,
                 );
                 state.focus();
@@ -318,7 +331,7 @@ fn cursor_index(
     text: &str,
     bounds: Rectangle,
     x: f32,
-    renderer: &Renderer,
+    font: Font,
     secure: bool,
 ) -> usize {
     if x <= bounds.x {
@@ -334,7 +347,7 @@ fn cursor_index(
         bounds: Size::new(f32::INFINITY, bounds.height),
         size: TEXT_SIZE,
         line_height: text::LineHeight::default(),
-        font: renderer.default_font(),
+        font,
         align_x: text::Alignment::Default,
         align_y: alignment::Vertical::Center,
         shaping: text::Shaping::Advanced,

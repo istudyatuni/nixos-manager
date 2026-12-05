@@ -20,7 +20,7 @@ impl App {
                 }
             }
             Action::Start(operation) if !self.is_busy() => {
-                self.overview.journal_expanded = true;
+                self.overview.set_journal_expanded(true);
                 let (sender, interrupt) = mpsc::channel(1);
                 self.store_maintenance.active = Some(Run {
                     operation,

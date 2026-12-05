@@ -35,7 +35,7 @@ impl App {
                 self.inspect_repository()
             }
             cache_settings::Action::Connect(connection) => {
-                self.overview.journal_expanded = true;
+                self.overview.set_journal_expanded(true);
                 let home = self.home.clone();
                 let runner = self.commands.clone();
                 Task::perform(
@@ -78,7 +78,7 @@ impl App {
             let close = state.connected(&result, attic::now());
             if let Ok(metadata) = result {
                 self.set_cache(Ok(Some(metadata)), attic::now());
-                self.overview.journal_expanded = false;
+                self.overview.set_journal_expanded(false);
                 return self.finish_cache_action(close);
             }
             self.pending_close = None;

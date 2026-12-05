@@ -241,6 +241,32 @@ impl App {
                     _ => None,
                 }),
             ])
+        } else if matches!(self.screen, Screen::Overview) && self.overview.journal_expanded {
+            Subscription::batch([
+                close,
+                event::listen_with(|event, _, _| {
+                    let Event::Keyboard(keyboard::Event::KeyPressed {
+                        key,
+                        physical_key,
+                        modifiers,
+                        repeat: false,
+                        ..
+                    }) = event
+                    else {
+                        return None;
+                    };
+                    let action = if modifiers == keyboard::Modifiers::CTRL
+                        && key.to_latin(physical_key) == Some('f')
+                    {
+                        overview::SearchAction::Open
+                    } else if key == keyboard::Key::Named(keyboard::key::Named::Escape) {
+                        overview::SearchAction::Close
+                    } else {
+                        return None;
+                    };
+                    Some(Message::Overview(overview::Message::SearchJournal(action)))
+                }),
+            ])
         } else {
             close
         }
@@ -297,7 +323,7 @@ impl App {
                     outcome,
                     Outcome::Estimated(_) | Outcome::Freed(_) | Outcome::Empty | Outcome::Completed
                 ) {
-                    self.overview.journal_expanded = false;
+                    self.overview.set_journal_expanded(false);
                 }
                 self.store_maintenance.finish(operation, outcome);
                 return self.finish_pending_close();
@@ -346,7 +372,11 @@ impl App {
                 self.interrupt_rebuild();
             }
             Message::Overview(overview::Message::ToggleJournal) => {
-                self.overview.journal_expanded = !self.overview.journal_expanded;
+                self.overview
+                    .set_journal_expanded(!self.overview.journal_expanded);
+            }
+            Message::Overview(overview::Message::SearchJournal(action)) => {
+                return self.overview.update_search(action).map(Message::Overview);
             }
             Message::Overview(overview::Message::CopyJournal) => {
                 return self

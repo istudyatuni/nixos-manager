@@ -4,16 +4,17 @@ use iced::{
     Element, Event, Fill, Length, Rectangle, Renderer, Shrink, Size, Theme,
     advanced::{
         Clipboard, Layout, Shell, Widget, clipboard, layout, mouse, renderer,
-        widget::{Tree, tree},
+        widget::{Operation, Tree, operation::Focusable, tree},
     },
     keyboard::{self, Key, key::Named},
 };
 
-use super::Message;
+use super::{Message, SearchAction};
 use crate::{command_runner::LogLine, ui::style::spacing};
 
 mod log;
 mod scroll;
+mod search;
 
 use log::Log;
 
@@ -24,6 +25,29 @@ pub struct Output {
 }
 
 impl Output {
+    pub fn search_info(&self) -> Option<(String, usize, usize)> {
+        let log = self.log.borrow();
+        let search = log.search.as_ref()?;
+        let (current, total) = search.count();
+        Some((search.query.clone(), current, total))
+    }
+
+    pub fn update_search(&mut self, action: SearchAction) {
+        let log = self.log.get_mut();
+        match action {
+            SearchAction::Open => {
+                log.search.get_or_insert_with(Default::default);
+            }
+            SearchAction::Close => log.search = None,
+            SearchAction::Query(query) => log.set_query(query),
+            SearchAction::Next | SearchAction::Previous => {
+                if let Some(search) = &mut log.search {
+                    search.advance(matches!(action, SearchAction::Next));
+                }
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.log.borrow().is_empty()
     }
@@ -46,6 +70,20 @@ impl Output {
 struct Interaction {
     focused: bool,
     dragging: bool,
+}
+
+impl Focusable for Interaction {
+    fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    fn focus(&mut self) {
+        self.focused = true;
+    }
+
+    fn unfocus(&mut self) {
+        *self = Self::default();
+    }
 }
 
 struct View<'a> {
@@ -79,6 +117,20 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
             .borrow_mut()
             .layout((width - padding).max(0.0));
         layout::Node::new(Size::new(width, height + padding))
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        operation.focusable(
+            None,
+            layout.bounds(),
+            tree.state.downcast_mut::<Interaction>(),
+        );
     }
 
     fn draw(

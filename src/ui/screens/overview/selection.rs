@@ -2,11 +2,11 @@ use std::borrow::Cow;
 
 use fluent_bundle::FluentArgs;
 use iced::{
-    Color, Element, Font,
+    Color, Element, Font, Task,
     widget::text_editor::{Action, Content},
 };
 
-use super::{DownloadStatus, Message, download_status_parts, journal};
+use super::{DownloadStatus, Message, SearchAction, download_status_parts, journal};
 use crate::{
     command_runner::LogLine, git::WorkingCopy, i18n::I18n, rebuild::Run,
     ui::components::selectable_text,
@@ -97,6 +97,24 @@ impl State {
 
     pub fn journal_text(&self) -> Option<String> {
         self.journal.text()
+    }
+
+    pub fn set_journal_expanded(&mut self, expanded: bool) {
+        self.journal_expanded = expanded;
+        if !expanded {
+            self.journal.update_search(SearchAction::Close);
+        }
+    }
+
+    pub fn update_search(&mut self, action: SearchAction) -> Task<Message> {
+        let open = matches!(action, SearchAction::Open);
+        self.journal.update_search(action);
+        if open {
+            self.journal_expanded = true;
+            iced::widget::operation::focus(journal::SEARCH_INPUT)
+        } else {
+            Task::none()
+        }
     }
 
     pub fn clear_journal(&mut self) {

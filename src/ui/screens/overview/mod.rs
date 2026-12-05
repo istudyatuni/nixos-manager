@@ -39,9 +39,19 @@ pub enum Message {
     OpenStoreMaintenance,
     InterruptRebuild,
     ToggleJournal,
+    SearchJournal(SearchAction),
     CopyJournal,
     ClearJournal,
     SelectText(selection::Target, text_editor::Action),
+}
+
+#[derive(Clone)]
+pub enum SearchAction {
+    Open,
+    Close,
+    Query(String),
+    Previous,
+    Next,
 }
 
 pub enum DownloadStatus {
