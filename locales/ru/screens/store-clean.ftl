@@ -1,11 +1,12 @@
 store-maintenance-title = Оптимизация хранилища
 store-disk-usage = Занято на диске: { $used } / { $total }
+store-disk-usage-percent = Занято на диске { $percent }%: { $used } / { $total }
 store-disk-loading = Занято на диске: …
 store-disk-unavailable = Не удалось определить объём диска.
-store-disk-help = Слева — занятое место, включая системный резерв. Справа — полный объём файловой системы, где находится /nix/store.
+store-disk-help = Занятое место и общий объём файловой системы, где находится /nix/store
 store-clean-title = Очистка
-store-clean-description = Удаление неиспользуемых данных из /nix/store.
-store-clean-hint = Чтобы освободить место от старых поколений NixOS, сначала удалите их в «Истории сборок», затем запустите очистку.
+store-clean-description = Удаление неиспользуемых данных из /nix/store
+store-clean-hint = Чтобы освободить место от старых поколений NixOS, сначала удалите их в «Истории сборок», затем запустите очистку
 store-maintenance-cancel = Отменить
 store-clean-start = Очистить
 store-clean-running = Идёт очистка…

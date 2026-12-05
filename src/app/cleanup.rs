@@ -12,9 +12,7 @@ impl App {
     pub(super) fn refresh_disk_usage(&mut self) -> Task<Message> {
         self.disk_usage_generation += 1;
         let generation = self.disk_usage_generation;
-        self.store_maintenance
-            .disk_usage
-            .set_text(&self.i18n.text("store-disk-loading"));
+        self.store_maintenance.disk_usage_loading(&self.i18n);
         Task::perform(
             async {
                 tokio::task::spawn_blocking(DiskUsage::read)

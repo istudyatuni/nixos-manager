@@ -25,6 +25,68 @@ fn open() -> Message {
 }
 
 #[tokio::test]
+async fn disk_usage_percentage_uses_the_local_decimal_separator_and_rounding_thresholds() {
+    let mut app = boot_with_cache(Ok(None));
+    app.set_language(LanguagePreference::Russian);
+    let renderer = headless().await;
+    let size = Size::new(800.0, 540.0);
+    let _ = app.update(open());
+    let mut first_layout = None;
+    for (used, expected) in [
+        (0, "0%"),
+        (9, "0%"),
+        (10, "0,1%"),
+        (16, "0,2%"),
+        (100, "1%"),
+        (9050, "91%"),
+        (10000, "100%"),
+    ] {
+        let usage = DiskUsage { used, total: 10000 };
+        let _ = app.update(Message::DiskUsageLoaded(
+            app.disk_usage_generation,
+            Some(usage),
+        ));
+        let (_, node, labels) = layout(&mut app.view(), &renderer, size);
+        let copied = app
+            .store_maintenance
+            .disk_usage
+            .perform(text_editor::Action::SelectAll)
+            .unwrap();
+        assert!(copied.starts_with(&format!("Занято на диске {expected}: ")));
+        assert!(!labels.contains("%"));
+        let help = labels.bounds(icon::glyph("help"));
+        let cleanup = labels.bounds("Очистка");
+        let mut nodes = vec![Layout::new(&node)];
+        let (meter, bar) = loop {
+            let current = nodes.pop().expect("disk usage progress bar");
+            let bounds = current.bounds();
+            if bounds.height == 8.0
+                && bounds.y > help.y
+                && bounds.y < cleanup.y
+                && let Some(bar) = current.children().next()
+            {
+                break (bounds, bar.bounds());
+            }
+            nodes.extend(current.children());
+        };
+        assert_eq!(bar.height, 8.0);
+        assert!((bar.center_x() - meter.center_x()).abs() < 1.0);
+        assert_eq!(bar.x - meter.x, 8.0);
+        assert_eq!(bar, *first_layout.get_or_insert(bar));
+    }
+
+    for usage in [Some(DiskUsage { used: 0, total: 0 }), None] {
+        let _ = app.update(Message::DiskUsageLoaded(app.disk_usage_generation, usage));
+        let label = app
+            .store_maintenance
+            .disk_usage
+            .perform(text_editor::Action::SelectAll)
+            .unwrap();
+        assert!(!label.contains('%'));
+    }
+}
+
+#[tokio::test]
 async fn disk_usage_refreshes_after_store_changes_and_ignores_older_reads() {
     let mut app = boot_with_cache(Ok(None));
     app.set_language(LanguagePreference::Russian);
@@ -52,7 +114,7 @@ async fn disk_usage_refreshes_after_store_changes_and_ignores_older_reads() {
             .disk_usage
             .perform(text_editor::Action::SelectAll)
             .as_deref(),
-        Some("Занято на диске: 512 МиБ / 1,5 ГиБ")
+        Some("Занято на диске 33%: 512 МиБ / 1,5 ГиБ")
     );
 
     for (operation, outcome, expected_tasks) in [

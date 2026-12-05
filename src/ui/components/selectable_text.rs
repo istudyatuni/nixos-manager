@@ -1,10 +1,6 @@
 use iced::{
-    Color, Element, Font, Pixels, Size,
-    advanced::{
-        graphics::text::Paragraph,
-        text::{self as advanced_text, Paragraph as _, highlighter::PlainText},
-    },
-    alignment,
+    Color, Element, Font, Pixels,
+    advanced::text::highlighter::PlainText,
     widget::{
         text,
         text_editor::{Action, Binding, Content, TextEditor},
@@ -66,19 +62,7 @@ impl Label {
             return;
         }
         self.content = Content::with_text(text);
-        self.width = Paragraph::with_text(advanced_text::Text {
-            content: text,
-            bounds: Size::new(f32::INFINITY, f32::INFINITY),
-            size: Pixels(self.size as f32),
-            line_height: advanced_text::LineHeight::default(),
-            font: Font::DEFAULT,
-            align_x: advanced_text::Alignment::Default,
-            align_y: alignment::Vertical::Top,
-            shaping: advanced_text::Shaping::Advanced,
-            wrapping: advanced_text::Wrapping::None,
-        })
-        .min_width()
-        .ceil();
+        self.width = super::label_width(text, Pixels(self.size as f32));
     }
 
     pub fn perform(&mut self, action: Action) -> Option<String> {

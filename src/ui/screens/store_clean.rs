@@ -1,7 +1,10 @@
 use fluent_bundle::FluentArgs;
 use iced::{
     Center, Element, Fill, Shrink,
-    widget::{button, column, row, rule, scrollable, space, text, text_editor, tooltip},
+    widget::{
+        button, column, container, progress_bar, row, rule, scrollable, space, text, text_editor,
+        tooltip,
+    },
 };
 use tokio::sync::mpsc;
 
@@ -11,7 +14,7 @@ use crate::{
     ui::{
         components::{icon_button, popup, selectable_text},
         modal,
-        style::{TOOLTIP_TEXT_SIZE, buttons, colors, containers, spacing},
+        style::{self, TOOLTIP_TEXT_SIZE, buttons, colors, containers, spacing},
     },
 };
 
@@ -26,6 +29,7 @@ pub enum Message {
 pub struct State {
     pub active: Option<Run>,
     pub disk_usage: selectable_text::Label,
+    disk_percent: Option<f64>,
     cleanup_result: Option<(Operation, Outcome)>,
     optimisation_result: Option<Outcome>,
 }
@@ -35,6 +39,7 @@ impl Default for State {
         Self {
             active: None,
             disk_usage: selectable_text::Label::new(16),
+            disk_percent: None,
             cleanup_result: None,
             optimisation_result: None,
         }
@@ -94,12 +99,7 @@ impl State {
                 .align_y(Center)
                 .spacing(spacing::LG);
                 let body = column![
-                    row![
-                        self.disk_usage.view(colors::TEXT, Message::SelectDiskUsage),
-                        popup::help(i18n.text("store-disk-help")),
-                    ]
-                    .align_y(Center)
-                    .spacing(spacing::SM),
+                    self.disk_usage_view(i18n),
                     self.section(i18n, Operation::Clean),
                     rule::horizontal(1),
                     self.section(i18n, Operation::Optimise),
@@ -113,14 +113,53 @@ impl State {
         )
     }
 
+    fn disk_usage_view<'a>(&'a self, i18n: &I18n) -> Element<'a, Message> {
+        let label = row![
+            self.disk_usage.view(colors::TEXT, Message::SelectDiskUsage),
+            popup::help(i18n.text("store-disk-help")),
+        ]
+        .align_y(Center)
+        .spacing(spacing::SM);
+        let meter = self.disk_percent.map(|percent| {
+            container(
+                progress_bar(0.0..=100.0, percent as f32)
+                    .girth(8)
+                    .style(style::disk_usage_bar),
+            )
+            .padding([0.0, spacing::MD])
+        });
+        column![label, meter].spacing(spacing::XL).into()
+    }
+
+    pub fn disk_usage_loading(&mut self, i18n: &I18n) {
+        self.disk_percent = None;
+        self.disk_usage.set_text(&i18n.text("store-disk-loading"));
+    }
+
     pub fn disk_usage_loaded(&mut self, i18n: &I18n, usage: Option<DiskUsage>) {
+        self.disk_percent = usage
+            .filter(|u| u.total > 0)
+            .map(|u| 100.0 * u.used as f64 / u.total as f64);
         let label = match usage {
             Some(usage) => {
                 let mut args = FluentArgs::new();
                 args.set("used", format_size(i18n, usage.used));
                 args.set("total", format_size(i18n, usage.total));
+                let key = if let Some(percent) = self.disk_percent {
+                    let rounded = if percent < 0.1 {
+                        0.0
+                    } else if percent < 1.0 {
+                        (percent * 10.0).round() / 10.0
+                    } else {
+                        percent.round()
+                    };
+                    args.set("percent", i18n.decimal(rounded));
+                    "store-disk-usage-percent"
+                } else {
+                    "store-disk-usage"
+                };
                 // Omit Fluent's invisible isolation marks from the clipboard text.
-                i18n.with_args("store-disk-usage", &args)
+                i18n.with_args(key, &args)
                     .replace(['\u{2068}', '\u{2069}'], "")
             }
             None => i18n.text("store-disk-unavailable"),
