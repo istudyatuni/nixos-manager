@@ -8,7 +8,7 @@ use crate::{
     store_clean::Operation,
     ui::{
         modal,
-        screens::{Screen, overview},
+        screens::{Screen, overview, store_clean::Cancellation},
         style::{colors, containers, spacing},
         toolbar,
     },
@@ -93,6 +93,20 @@ impl App {
                 download: &self.download,
             })
         });
+        let interrupt = if let Some(run) = &self.store_maintenance.active {
+            Some(overview::Interrupt {
+                action: overview::Message::InterruptStore(run.operation),
+                pending: run.cancellation == Cancellation::Requested,
+            })
+        } else {
+            self.rebuild
+                .as_ref()
+                .filter(|run| run.is_running())
+                .map(|run| overview::Interrupt {
+                    action: overview::Message::InterruptRebuild,
+                    pending: run.interrupting,
+                })
+        };
         let content = overview::view(
             &self.i18n,
             repository,
@@ -105,7 +119,10 @@ impl App {
                 }
                 _ => None,
             },
-            self.rebuild.as_ref(),
+            overview::Journal {
+                rebuild: self.rebuild.as_ref(),
+                interrupt,
+            },
             &self.overview,
         )
         .map(Message::Overview);

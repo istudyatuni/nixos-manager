@@ -387,6 +387,11 @@ impl App {
             Message::Overview(overview::Message::InterruptRebuild) => {
                 self.interrupt_rebuild();
             }
+            Message::Overview(overview::Message::InterruptStore(operation)) => {
+                if let Some(run) = self.store_maintenance.active_run(operation) {
+                    run.interrupt();
+                }
+            }
             Message::Overview(overview::Message::ToggleJournal) => {
                 self.overview
                     .set_journal_expanded(!self.overview.journal_expanded);

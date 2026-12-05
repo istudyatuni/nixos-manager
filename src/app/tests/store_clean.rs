@@ -374,6 +374,65 @@ fn application_exit_waits_for_either_operation_and_allows_interrupt_retry() {
 }
 
 #[tokio::test]
+async fn journal_interrupts_each_store_operation_and_allows_retry() {
+    let renderer = headless().await;
+    let size = Size::new(800.0, 540.0);
+    for operation in [Operation::Clean, Operation::Estimate, Operation::Optimise] {
+        let mut app = boot_with_cache(Ok(None));
+        let _ = app.update(open());
+        let _ = app.update(Message::StoreMaintenance(Action::Start(operation)));
+        let (interrupt, mut requests) = tokio::sync::mpsc::channel(1);
+        app.store_maintenance
+            .active_run(operation)
+            .unwrap()
+            .interrupt = interrupt;
+        let _ = app.update(Message::StoreMaintenance(Action::Close));
+
+        for enabled in [true, false, true] {
+            let mut messages = Vec::new();
+            let mut view = app.view();
+            let (mut tree, node, labels) = layout(&mut view, &renderer, size);
+            let stop = labels.bounds(icon::glyph("stop")).center();
+            for event in [
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                view.as_widget_mut().update(
+                    &mut tree,
+                    &Event::Mouse(event),
+                    Layout::new(&node),
+                    mouse::Cursor::Available(stop),
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &Rectangle::with_size(size),
+                );
+            }
+            drop(view);
+            if enabled {
+                assert!(
+                    matches!(messages.as_slice(), [Message::Overview(overview::Message::InterruptStore(op))] if *op == operation)
+                );
+                let _ = app.update(messages.pop().unwrap());
+                requests.try_recv().expect("journal interrupt request");
+            } else {
+                assert!(messages.is_empty());
+                let _ = app.update(Message::StoreMaintenanceInterruptFailed(operation));
+            }
+        }
+        let _ = app.update(Message::StoreMaintenanceFinished(
+            operation,
+            Outcome::Interrupted,
+        ));
+        assert!(
+            !layout(&mut app.view(), &renderer, size)
+                .2
+                .contains(icon::glyph("stop"))
+        );
+    }
+}
+
+#[tokio::test]
 async fn estimate_uses_the_cleanup_controls_and_shows_its_explanation() {
     let mut app = boot_with_cache(Ok(None));
     app.set_language(LanguagePreference::Russian);

@@ -4,7 +4,7 @@ use iced::{
     widget::{column, container, row, text},
 };
 
-use super::{Message, SearchAction, State, selection};
+use super::{Interrupt, Message, SearchAction, State, selection};
 use crate::{
     i18n::I18n,
     rebuild::{Error, Run, Step},
@@ -19,11 +19,21 @@ mod output;
 pub(super) use output::Output;
 pub(super) const SEARCH_INPUT: &str = "journal-search";
 
-pub fn view<'a>(i18n: &I18n, run: Option<&Run>, state: &'a State) -> Element<'a, Message> {
+pub fn view<'a>(
+    i18n: &I18n,
+    run: Option<&Run>,
+    interrupt: Option<&Interrupt>,
+    state: &'a State,
+) -> Element<'a, Message> {
     let has_journal = state.has_journal();
-    let mut content = column![controls(i18n, run, state.journal_expanded, has_journal)]
-        .width(Fill)
-        .spacing(spacing::MD);
+    let mut content = column![controls(
+        i18n,
+        interrupt,
+        state.journal_expanded,
+        has_journal
+    )]
+    .width(Fill)
+    .spacing(spacing::MD);
 
     if let Some(run) = run {
         let status = if has_error(run) {
@@ -57,7 +67,7 @@ pub fn view<'a>(i18n: &I18n, run: Option<&Run>, state: &'a State) -> Element<'a,
 
 fn controls<'a>(
     i18n: &I18n,
-    run: Option<&Run>,
+    interrupt: Option<&Interrupt>,
     expanded: bool,
     has_journal: bool,
 ) -> Element<'a, Message> {
@@ -74,11 +84,11 @@ fn controls<'a>(
         buttons::secondary,
     );
 
-    let interrupt = run.filter(|run| run.is_running()).map(|run| {
+    let interrupt = interrupt.map(|interrupt| {
         icon_button::view(
             icon::stop(),
-            i18n.text("overview-rebuild-interrupt"),
-            (!run.interrupting).then_some(Message::InterruptRebuild),
+            i18n.text("overview-journal-interrupt"),
+            (!interrupt.pending).then(|| interrupt.action.clone()),
             buttons::danger,
         )
     });

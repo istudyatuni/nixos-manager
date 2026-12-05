@@ -10,6 +10,7 @@ use crate::{
     git,
     i18n::I18n,
     rebuild,
+    store_clean::Operation,
     ui::{
         components::{checkbox, icon, menu, popup, selectable_text},
         style::{buttons, colors, containers, spacing},
@@ -39,6 +40,7 @@ pub enum Message {
     OpenBuildHistory,
     OpenStoreMaintenance,
     InterruptRebuild,
+    InterruptStore(Operation),
     ToggleJournal,
     SearchJournal(SearchAction),
     CopyJournal,
@@ -108,18 +110,28 @@ impl CacheNotice<'_> {
     }
 }
 
+pub struct Journal<'a> {
+    pub rebuild: Option<&'a rebuild::Run>,
+    pub interrupt: Option<Interrupt>,
+}
+
+pub struct Interrupt {
+    pub action: Message,
+    pub pending: bool,
+}
+
 pub fn view<'a>(
     i18n: &'a I18n,
     repository: Option<Repository<'a>>,
     loading: bool,
     load_error: bool,
     cache_notice: Option<CacheNotice<'a>>,
-    rebuild: Option<&'a rebuild::Run>,
+    journal: Journal<'a>,
     state: &'a State,
 ) -> Element<'a, Message> {
     responsive(move |size| {
         let compact = size.width < COMPACT_WIDTH || size.height < COMPACT_HEIGHT;
-        let (status, journal_run) = match rebuild {
+        let (status, journal_run) = match journal.rebuild {
             Some(run) if run.succeeded() => {
                 let (message, color) = journal::rebuild_status(i18n, run);
                 (
@@ -131,7 +143,7 @@ pub fn view<'a>(
                 repository
                     .as_ref()
                     .and_then(|repo| download_status(i18n, repo.download, state)),
-                rebuild,
+                journal.rebuild,
             ),
         };
         let controls = controls(
@@ -143,9 +155,14 @@ pub fn view<'a>(
             status,
         );
         let controls = container(controls).width(Fill).max_width(CARD_WIDTH);
-        let mut journal = container(journal::view(i18n, journal_run, state))
-            .width(Fill)
-            .max_width(OUTPUT_WIDTH);
+        let mut journal = container(journal::view(
+            i18n,
+            journal_run,
+            journal.interrupt.as_ref(),
+            state,
+        ))
+        .width(Fill)
+        .max_width(OUTPUT_WIDTH);
         if compact {
             journal = journal.max_height(COMPACT_JOURNAL_HEIGHT);
         }
