@@ -247,14 +247,12 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
 }
 
 fn copy_primary(log: &Log, clipboard: &mut dyn Clipboard) {
-    if cfg!(target_os = "linux")
-        && let Some(text) = log.copy_selection()
-    {
+    if let Some(text) = log.copy_selection() {
         clipboard.write(clipboard::Kind::Primary, text);
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use iced::{Font, Pixels, Point, advanced::renderer::Headless};
 

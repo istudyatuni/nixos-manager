@@ -61,7 +61,6 @@ async fn a_newly_focused_input_pastes_while_control_is_already_held() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn keyboard_selection_copies_visible_text_to_primary() {
     #[derive(Default)]

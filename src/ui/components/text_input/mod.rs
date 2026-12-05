@@ -221,12 +221,10 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
             restored_cursor = Some(cursor.state(&native::Value::new(&history.value)));
             state.select_all();
             commit = Some(history.value.clone());
-        } else if cfg!(target_os = "linux")
-            && matches!(
-                event,
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle))
-            )
-        {
+        } else if matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle))
+        ) {
             if self.on_input.is_some()
                 && cursor.is_over(*viewport)
                 && let Some(position) = cursor.position_over(layout.bounds())
@@ -306,11 +304,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
                 native::cursor::State::Selection { start, end } => state.select_range(start, end),
             }
             shell.request_redraw();
-        } else if cfg!(target_os = "linux")
-            && !self.secure
-            && commit.is_none()
-            && input_shell.is_event_captured()
-        {
+        } else if !self.secure && commit.is_none() && input_shell.is_event_captured() {
             let cursor = inner.state.downcast_ref::<InputState>().cursor();
             let select_all = matches!(
                 event,

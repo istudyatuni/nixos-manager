@@ -360,7 +360,6 @@ async fn escape_cancels_application_settings_after_dismissing_the_branch_picker(
     }
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn selected_settings_text_can_be_pasted_into_another_field() {
     struct PrimaryClipboard(String);
@@ -463,7 +462,6 @@ async fn selected_settings_text_can_be_pasted_into_another_field() {
     assert!(changes.next().is_none());
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn middle_click_pastes_primary_into_editable_settings_fields() {
     #[derive(Default)]

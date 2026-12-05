@@ -34,7 +34,7 @@ pub fn perform(content: &mut Content, action: Action) -> Option<String> {
     );
     content.perform(action);
 
-    if cfg!(target_os = "linux") && selects_text {
+    if selects_text {
         content.selection().filter(|text| !text.is_empty())
     } else {
         None

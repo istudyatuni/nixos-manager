@@ -434,10 +434,7 @@ async fn build_history_copies_paths_generations_and_build_details() {
                 .map(|message| app.update(message).units())
                 .sum();
             let selected_all = event == shortcut("a", keyboard::key::Code::KeyA);
-            assert_eq!(
-                writes,
-                usize::from(cfg!(target_os = "linux") && selected_all)
-            );
+            assert_eq!(writes, usize::from(selected_all));
         }
         let copied = clipboard.0.expect("copied selected text");
         if fragments == [store_path] {
