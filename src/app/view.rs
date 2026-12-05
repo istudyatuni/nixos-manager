@@ -50,15 +50,10 @@ impl App {
             ),
         };
         let layers = modal::over(self.overview_view(), dialog);
-        let Some(run) = &self.store_maintenance.active else {
+        let Some(notice) = self.operation_notice() else {
             return layers.into();
         };
-        let notice = match run.operation {
-            Operation::Clean => "store-clean-notice",
-            Operation::Optimise => "store-optimise-notice",
-            Operation::Estimate => "store-estimate-running",
-        };
-        let card = container(text(self.i18n.text(notice)).size(14).color(colors::INFO))
+        let card = container(text(notice).size(14).color(colors::INFO))
             .padding([spacing::MD, spacing::LG])
             .style(containers::card);
         layers
@@ -69,6 +64,19 @@ impl App {
                     .padding(spacing::XL),
             )
             .into()
+    }
+
+    fn operation_notice(&self) -> Option<String> {
+        if let Some(run) = &self.store_maintenance.active {
+            return Some(self.i18n.text(match run.operation {
+                Operation::Clean => "store-clean-notice",
+                Operation::Optimise => "store-optimise-notice",
+                Operation::Estimate => "store-estimate-running",
+            }));
+        }
+        let run = self.rebuild.as_ref()?;
+        (run.is_running() && matches!(run.step, rebuild::Step::Build))
+            .then(|| overview::rebuild_status(&self.i18n, run).0)
     }
 
     fn overview_view(&self) -> Element<'_, Message> {

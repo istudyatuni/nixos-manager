@@ -198,7 +198,7 @@ pub(super) fn has_error(run: &Run) -> bool {
         .is_some_and(|outcome| matches!(outcome, Err(error) if !matches!(error, Error::Cancelled)))
 }
 
-pub(super) fn rebuild_status(i18n: &I18n, run: &Run) -> (String, Color) {
+pub(crate) fn rebuild_status(i18n: &I18n, run: &Run) -> (String, Color) {
     let mut args = FluentArgs::new();
     let step = match run.step {
         Step::History => "overview-rebuild-step-history",

@@ -19,6 +19,7 @@ use crate::{
 mod journal;
 mod selection;
 
+pub(crate) use journal::rebuild_status;
 pub use selection::State;
 
 const CARD_WIDTH: f32 = 560.0;

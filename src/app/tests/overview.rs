@@ -111,6 +111,34 @@ fn journal_collapses_after_successful_cache_connection() {
 }
 
 #[tokio::test]
+async fn configuration_build_notice_is_visible_over_settings_only_during_build() {
+    let mut app = boot_with_cache(Ok(None));
+    app.set_language(LanguagePreference::Russian);
+    app.rebuild = Some(rebuild::Run::new(rebuild::Steps::default(), false));
+    let renderer = headless().await;
+    let size = Size::new(800.0, 540.0);
+    let _ = app.update(Message::OpenSettings);
+    assert!(matches!(app.screen, Screen::Settings(_)));
+
+    let build = "Сборка конфигурации";
+    for (event, visible) in [
+        (rebuild::Event::Started(rebuild::Step::Inspect), false),
+        (rebuild::Event::Started(rebuild::Step::Build), true),
+        (rebuild::Event::Started(rebuild::Step::Activate), false),
+    ] {
+        let _ = app.update(Message::Rebuild(event));
+        let labels = layout(&mut app.view(), &renderer, size).2;
+        assert_eq!(labels.contains(build), visible);
+        if visible {
+            let (label, bounds) = labels.text.last().unwrap();
+            assert!(label.contains(build) && label.ends_with('…'));
+            assert!(bounds.x + bounds.width > size.width - 32.0);
+            assert!(bounds.y + bounds.height > size.height - 32.0);
+        }
+    }
+}
+
+#[tokio::test]
 async fn successful_rebuild_replaces_the_branch_status_until_the_next_download() {
     let mut app = boot_with_cache(Ok(None));
     app.config = Some(Config {
