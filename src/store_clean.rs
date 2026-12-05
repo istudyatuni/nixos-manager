@@ -1,17 +1,21 @@
 use std::process::Stdio;
 
+mod estimate;
+
 use tokio::{process::Command, sync::mpsc};
 
 use crate::command_runner::{CommandRunner, RunError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
+    Estimate,
     Clean,
     Optimise,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
+    Estimated(u64),
     Freed(String),
     Empty,
     Completed,
@@ -52,6 +56,7 @@ impl Operation {
     fn summary(self, line: &[u8]) -> Option<Outcome> {
         let line = std::str::from_utf8(line).ok()?.trim();
         match self {
+            Self::Estimate => None,
             Self::Clean => cleanup_summary(line),
             Self::Optimise => optimisation_summary(line),
         }
@@ -59,12 +64,12 @@ impl Operation {
 
     fn command(self) -> Command {
         let mut command = Command::new("nix-store");
-        command
-            .arg(match self {
-                Self::Clean => "--gc",
-                Self::Optimise => "--optimise",
-            })
-            .stdin(Stdio::null());
+        match self {
+            Self::Estimate => command.args(["--gc", "--print-dead"]),
+            Self::Clean => command.arg("--gc"),
+            Self::Optimise => command.arg("--optimise"),
+        };
+        command.stdin(Stdio::null());
         command
     }
 
@@ -85,6 +90,16 @@ impl Operation {
         mut interrupt: mpsc::Receiver<()>,
         interrupt_failed: impl FnMut() -> F + Send,
     ) -> Outcome {
+        if self == Self::Estimate {
+            return estimate::run(
+                runner,
+                command,
+                estimate::path_info(),
+                &mut interrupt,
+                interrupt_failed,
+            )
+            .await;
+        }
         let mut result = Outcome::Completed;
         let status = match runner.start_interruptible(command, &mut interrupt).await {
             Ok(process) => {
@@ -191,7 +206,7 @@ mod tests {
             let mut command = Command::new("sh");
             command.args([
                 "-c",
-                "trap 'echo interrupted; exit 0' INT; echo ready; sleep 4",
+                "trap 'echo interrupted >&2; exit 0' INT; echo ready >&2; sleep 4",
             ]);
             let runner = runner.clone();
             let task = tokio::spawn(async move {

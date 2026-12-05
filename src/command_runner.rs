@@ -1,3 +1,5 @@
+mod pipeline;
+
 use std::{
     fs::File,
     io::{self, Write},
@@ -115,8 +117,16 @@ impl CommandRunner {
     }
 
     pub async fn log_command(&self, command: &Command) {
+        self.send_log(
+            format!("{COMMAND_PROMPT}{}", self.command_line(command)),
+            true,
+        )
+        .await;
+    }
+
+    fn command_line(&self, command: &Command) -> String {
         let command = command.as_std();
-        let mut line = String::from(COMMAND_PROMPT);
+        let mut line = String::new();
         for (index, word) in std::iter::once(command.get_program())
             .chain(command.get_args())
             .enumerate()
@@ -135,7 +145,7 @@ impl CommandRunner {
                 line.push_str(&format!("{word:?}"));
             }
         }
-        self.send_log(line, true).await;
+        line
     }
 
     /// Streams both pipes while retaining their original bytes for callers that parse stdout.

@@ -42,7 +42,7 @@
         buildInputs = libraries;
 
         postPatch = ''
-          patchShebangs --build tests/fixtures/attic.sh
+          patchShebangs --build tests/fixtures/attic.sh tests/fixtures/store-estimate.sh
         '';
 
         postInstall = ''

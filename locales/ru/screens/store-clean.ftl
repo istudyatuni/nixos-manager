@@ -23,3 +23,15 @@ store-optimise-freed = Сэкономлено { $amount }.
 store-optimise-completed = Оптимизация завершена.
 store-optimise-interrupted = Оптимизация прервана.
 store-optimise-failed = Не удалось оптимизировать хранилище. Подробности в журнале.
+store-estimate-start = Оценить
+store-estimate-tooltip = Оценить, сколько будет освобождено
+store-estimate-running = Оценка объёма…
+store-estimate-interrupting = Прерывание оценки…
+store-estimate-interrupt-failed = Не удалось прервать оценку. Попробуйте ещё раз.
+store-estimate-interrupted = Оценка прервана.
+store-estimate-failed = Не удалось оценить объём. Подробности в журнале.
+store-estimate-result = Будет удалено: примерно { $amount } { $unit ->
+    [mib] МиБ
+   *[gib] ГиБ
+    }
+store-estimate-help = Оценка основана на размерах путей в архивном формате Nix (NAR). На диске несколько путей могут ссылаться на одни и те же данные. К моменту очистки список путей тоже может измениться.

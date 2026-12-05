@@ -34,6 +34,20 @@ impl I18n {
         true
     }
 
+    pub fn decimal(&self, value: f64) -> String {
+        if value == 0.0 {
+            return "0".into();
+        }
+        // Keep small, nonzero values visible below the usual two decimal places.
+        let precision = (1.0 - value.abs().log10().floor()).max(2.0) as usize;
+        let amount = format!("{value:.precision$}");
+        let amount = amount.trim_end_matches('0').trim_end_matches('.');
+        match self.locale {
+            Locale::English => amount.to_owned(),
+            Locale::Russian => amount.replace('.', ","),
+        }
+    }
+
     pub fn text(&self, key: &str) -> String {
         self.format(key, None)
     }

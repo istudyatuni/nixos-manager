@@ -295,7 +295,7 @@ impl App {
                 }
                 if matches!(
                     outcome,
-                    Outcome::Freed(_) | Outcome::Empty | Outcome::Completed
+                    Outcome::Estimated(_) | Outcome::Freed(_) | Outcome::Empty | Outcome::Completed
                 ) {
                     self.overview.journal_expanded = false;
                 }

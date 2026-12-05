@@ -23,3 +23,15 @@ store-optimise-freed = Saved { $amount }.
 store-optimise-completed = Optimization complete.
 store-optimise-interrupted = Optimization interrupted.
 store-optimise-failed = Could not optimize the store. See the logs for details.
+store-estimate-start = Estimate
+store-estimate-tooltip = Estimate how much space will be freed
+store-estimate-running = Estimating size…
+store-estimate-interrupting = Interrupting the estimate…
+store-estimate-interrupt-failed = Could not interrupt the estimate. Try again.
+store-estimate-interrupted = Estimate interrupted.
+store-estimate-failed = Could not estimate the size. See the logs for details.
+store-estimate-result = To be deleted: approximately { $amount } { $unit ->
+    [mib] MiB
+   *[gib] GiB
+    }
+store-estimate-help = The estimate adds up the Nix archive (NAR) sizes of the paths. Hard-linked files can share one copy on disk. The set of paths may also change before cleanup.

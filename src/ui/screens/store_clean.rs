@@ -1,7 +1,7 @@
 use fluent_bundle::FluentArgs;
 use iced::{
     Center, Element, Fill, Shrink,
-    widget::{button, column, row, rule, scrollable, space, text},
+    widget::{button, column, row, rule, scrollable, space, text, tooltip},
 };
 use tokio::sync::mpsc;
 
@@ -9,9 +9,9 @@ use crate::{
     i18n::I18n,
     store_clean::{Operation, Outcome},
     ui::{
-        components::icon_button,
+        components::{icon_button, popup},
         modal,
-        style::{buttons, colors, spacing},
+        style::{TOOLTIP_TEXT_SIZE, buttons, colors, containers, spacing},
     },
 };
 
@@ -25,7 +25,7 @@ pub enum Message {
 #[derive(Default)]
 pub struct State {
     pub active: Option<Run>,
-    cleanup_result: Option<Outcome>,
+    cleanup_result: Option<(Operation, Outcome)>,
     optimisation_result: Option<Outcome>,
 }
 
@@ -64,7 +64,9 @@ impl State {
     pub fn finish(&mut self, operation: Operation, outcome: Outcome) {
         self.active = None;
         match operation {
-            Operation::Clean => self.cleanup_result = Some(outcome),
+            Operation::Clean | Operation::Estimate => {
+                self.cleanup_result = Some((operation, outcome))
+            }
             Operation::Optimise => self.optimisation_result = Some(outcome),
         }
     }
@@ -95,10 +97,10 @@ impl State {
 
     fn section<'a>(&self, i18n: &I18n, operation: Operation) -> Element<'a, Message> {
         let label = |suffix| i18n.text(&key(operation, suffix));
-        let active = self
-            .active
-            .as_ref()
-            .filter(|run| run.operation == operation);
+        let active = self.active.as_ref().filter(|run| {
+            run.operation == operation
+                || (operation == Operation::Clean && run.operation == Operation::Estimate)
+        });
         let section = column![
             text(label("title")).size(18),
             text(label("description")),
@@ -107,52 +109,104 @@ impl State {
         .spacing(spacing::MD);
 
         let result = match operation {
-            Operation::Clean => self.cleanup_result.as_ref(),
-            Operation::Optimise => self.optimisation_result.as_ref(),
+            Operation::Clean | Operation::Estimate => self
+                .cleanup_result
+                .as_ref()
+                .map(|(op, outcome)| (*op, outcome)),
+            Operation::Optimise => self
+                .optimisation_result
+                .as_ref()
+                .map(|outcome| (operation, outcome)),
         };
-        let status = match active {
-            Some(run) => Some(match run.cancellation {
-                Cancellation::Available => (label("running"), colors::INFO),
-                Cancellation::Requested => (label("interrupting"), colors::INFO),
-                Cancellation::Failed => (label("interrupt-failed"), colors::DANGER),
-            }),
-            None => result.map(|outcome| match outcome {
-                Outcome::Freed(amount) => {
-                    let mut args = FluentArgs::new();
-                    args.set("amount", amount.as_str());
-                    (
-                        i18n.with_args(&key(operation, "freed"), &args),
-                        colors::SUCCESS,
-                    )
-                }
-                Outcome::Empty => (i18n.text("store-clean-empty"), colors::SUCCESS),
-                Outcome::Completed => (label("completed"), colors::SUCCESS),
-                Outcome::Interrupted => (label("interrupted"), colors::WARNING),
-                Outcome::Failed => (label("failed"), colors::DANGER),
-            }),
+        let status: Option<Element<'a, Message>> = match active {
+            Some(run) => {
+                let (suffix, color) = match run.cancellation {
+                    Cancellation::Available => ("running", colors::INFO),
+                    Cancellation::Requested => ("interrupting", colors::INFO),
+                    Cancellation::Failed => ("interrupt-failed", colors::DANGER),
+                };
+                Some(
+                    text(i18n.text(&key(run.operation, suffix)))
+                        .color(color)
+                        .into(),
+                )
+            }
+            None => result.map(|(op, outcome)| result_view(i18n, op, outcome)),
         };
-        let can_cancel = active.is_some_and(|run| run.cancellation != Cancellation::Requested);
+        let cancel = active
+            .filter(|run| run.cancellation != Cancellation::Requested)
+            .map(|run| Message::Cancel(run.operation));
+        let estimate = (operation == Operation::Clean).then(|| {
+            tooltip(
+                button(text(i18n.text("store-estimate-start")))
+                    .style(buttons::secondary)
+                    .padding([7, 12])
+                    .on_press_maybe(
+                        (!self.running()).then_some(Message::Start(Operation::Estimate)),
+                    ),
+                text(i18n.text("store-estimate-tooltip")).size(TOOLTIP_TEXT_SIZE),
+                tooltip::Position::Top,
+            )
+            .gap(spacing::SM)
+            .style(containers::card)
+        });
         let actions = row![
+            estimate,
             space().width(Fill),
             button(text(i18n.text("store-maintenance-cancel")))
                 .style(buttons::secondary)
                 .padding([7, 12])
-                .on_press_maybe(can_cancel.then_some(Message::Cancel(operation))),
+                .on_press_maybe(cancel),
             button(text(label("start")))
                 .style(buttons::primary)
                 .padding([7, 12])
                 .on_press_maybe((!self.running()).then_some(Message::Start(operation))),
         ]
         .spacing(spacing::MD);
-        section
-            .push(status.map(|(label, color)| text(label).color(color)))
-            .push(actions)
-            .into()
+        section.push(status).push(actions).into()
     }
+}
+
+fn result_view<'a>(i18n: &I18n, operation: Operation, outcome: &Outcome) -> Element<'a, Message> {
+    let (label, color) = match outcome {
+        Outcome::Estimated(bytes) => {
+            const MIB: u64 = 1 << 20;
+            const GIB: u64 = 1 << 30;
+            let (divisor, unit) = if *bytes < GIB {
+                (MIB, "mib")
+            } else {
+                (GIB, "gib")
+            };
+            let mut args = FluentArgs::new();
+            args.set("amount", i18n.decimal(*bytes as f64 / divisor as f64));
+            args.set("unit", unit);
+            return row![
+                text(i18n.with_args("store-estimate-result", &args)),
+                popup::help(i18n.text("store-estimate-help")),
+            ]
+            .align_y(Center)
+            .spacing(spacing::SM)
+            .into();
+        }
+        Outcome::Freed(amount) => {
+            let mut args = FluentArgs::new();
+            args.set("amount", amount.as_str());
+            (
+                i18n.with_args(&key(operation, "freed"), &args),
+                colors::SUCCESS,
+            )
+        }
+        Outcome::Empty => (i18n.text("store-clean-empty"), colors::SUCCESS),
+        Outcome::Completed => (i18n.text(&key(operation, "completed")), colors::SUCCESS),
+        Outcome::Interrupted => (i18n.text(&key(operation, "interrupted")), colors::WARNING),
+        Outcome::Failed => (i18n.text(&key(operation, "failed")), colors::DANGER),
+    };
+    text(label).color(color).into()
 }
 
 fn key(operation: Operation, suffix: &str) -> String {
     let prefix = match operation {
+        Operation::Estimate => "store-estimate",
         Operation::Clean => "store-clean",
         Operation::Optimise => "store-optimise",
     };

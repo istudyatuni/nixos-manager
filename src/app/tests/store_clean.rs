@@ -28,6 +28,8 @@ fn operations_open_the_journal_and_collapse_it_only_on_success() {
     for (operation, outcome, remains_open) in [
         (Operation::Clean, Outcome::Freed("1 MiB".into()), false),
         (Operation::Clean, Outcome::Empty, false),
+        (Operation::Estimate, Outcome::Estimated(7824), false),
+        (Operation::Estimate, Outcome::Failed, true),
         (Operation::Clean, Outcome::Completed, false),
         (Operation::Clean, Outcome::Failed, true),
         (Operation::Clean, Outcome::Interrupted, true),
@@ -72,6 +74,10 @@ async fn compact_dialog_scrolls_to_the_optimise_button() {
         .filter(|(label, _)| label == "Отменить")
         .collect();
     assert_eq!(cancel_buttons.len(), 2);
+    let estimate = labels.bounds("Оценить");
+    assert_eq!(estimate.y, clean.y);
+    assert!(estimate.x + estimate.width < cancel_buttons[0].1.x);
+
     for ((_, cancel), start) in cancel_buttons.into_iter().zip([clean, optimise]) {
         assert_eq!(cancel.y, start.y);
         assert!(cancel.x + cancel.width <= start.x);
@@ -198,7 +204,7 @@ async fn both_operations_remain_exclusive_in_the_background_and_keep_separate_re
 
 #[test]
 fn application_exit_waits_for_either_operation_and_allows_interrupt_retry() {
-    for operation in [Operation::Clean, Operation::Optimise] {
+    for operation in [Operation::Clean, Operation::Optimise, Operation::Estimate] {
         let mut app = boot_with_cache(Ok(None));
         let (interrupt, mut requests) = tokio::sync::mpsc::channel(1);
         app.store_maintenance.active = Some(Run {
@@ -230,5 +236,87 @@ fn application_exit_waits_for_either_operation_and_allows_interrupt_retry() {
             1
         );
         assert!(app.pending_close.is_none());
+    }
+}
+
+#[tokio::test]
+async fn estimate_uses_the_cleanup_controls_and_shows_its_explanation() {
+    let mut app = boot_with_cache(Ok(None));
+    app.set_language(LanguagePreference::Russian);
+    let renderer = headless().await;
+    let size = Size::new(800.0, 540.0);
+    let _ = app.update(open());
+    let task = app.update(Message::StoreMaintenance(Action::Start(
+        Operation::Estimate,
+    )));
+    assert_eq!(task.units(), 1);
+    assert_eq!(
+        app.update(Message::StoreMaintenance(Action::Start(Operation::Clean)))
+            .units(),
+        0
+    );
+    assert!(
+        layout(&mut app.view(), &renderer, size)
+            .2
+            .contains("Оценка объёма")
+    );
+    let _ = app.update(Message::StoreMaintenance(Action::Cancel(
+        Operation::Estimate,
+    )));
+    assert!(
+        layout(&mut app.view(), &renderer, size)
+            .2
+            .contains("Прерывание оценки")
+    );
+    let _ = app.update(Message::StoreMaintenanceFinished(
+        Operation::Estimate,
+        Outcome::Interrupted,
+    ));
+
+    let _ = app.update(Message::StoreMaintenance(Action::Start(
+        Operation::Estimate,
+    )));
+    let _ = app.update(Message::StoreMaintenance(Action::Close));
+    let _ = app.update(Message::StoreMaintenanceFinished(
+        Operation::Estimate,
+        Outcome::Estimated(3 << 29),
+    ));
+    let _ = app.update(open());
+    let labels = layout(&mut app.view(), &renderer, size).2;
+    let (result, bounds) = labels
+        .text
+        .iter()
+        .find(|(s, _)| s.starts_with("Будет удалено: примерно"))
+        .unwrap();
+    assert_eq!(
+        result.replace(['\u{2068}', '\u{2069}'], ""),
+        "Будет удалено: примерно 1,5 ГиБ"
+    );
+    let help = labels.bounds(icon::glyph("help"));
+    assert!(
+        help.x >= bounds.x + bounds.width
+            && bounds.y <= help.center_y()
+            && help.center_y() <= bounds.y + bounds.height
+    );
+
+    for (bytes, expected) in [
+        (0, "0 МиБ"),
+        (1 << 19, "0,5 МиБ"),
+        (1 << 20, "1 МиБ"),
+        (1023 << 20, "1023 МиБ"),
+        (1 << 30, "1 ГиБ"),
+    ] {
+        let _ = app.update(Message::StoreMaintenance(Action::Start(
+            Operation::Estimate,
+        )));
+        let _ = app.update(Message::StoreMaintenanceFinished(
+            Operation::Estimate,
+            Outcome::Estimated(bytes),
+        ));
+        let labels = layout(&mut app.view(), &renderer, size).2;
+        assert!(labels.text.iter().any(|(label, _)| {
+            label.replace(['\u{2068}', '\u{2069}'], "")
+                == format!("Будет удалено: примерно {expected}")
+        }));
     }
 }
