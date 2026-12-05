@@ -9,6 +9,58 @@ use iced::{
 
 use super::{input_state, text_input};
 
+#[tokio::test]
+async fn a_newly_focused_input_pastes_while_control_is_already_held() {
+    struct Clipboard;
+    impl clipboard::Clipboard for Clipboard {
+        fn read(&self, kind: clipboard::Kind) -> Option<String> {
+            assert_eq!(kind, clipboard::Kind::Standard);
+            Some("search term".into())
+        }
+
+        fn write(&mut self, _: clipboard::Kind, _: String) {}
+    }
+
+    let renderer = <Renderer as Headless>::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .expect("software renderer");
+    let viewport = Rectangle::with_size(Size::new(240.0, 40.0));
+    // Ctrl was pressed before Ctrl+F created and focused this input.
+    for character in ["v", "м"] {
+        let mut view: Element<'_, String> =
+            text_input("", "").on_input_maybe(Some(|text| text)).into();
+        let widget = view.as_widget_mut();
+        let mut tree = Tree::new(&*widget);
+        let node = widget.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, viewport.size()),
+        );
+        input_state(&mut tree).focus();
+        let key = keyboard::Key::Character(character.into());
+        let mut messages = Vec::new();
+        widget.update(
+            &mut tree,
+            &Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: key::Physical::Code(key::Code::KeyV),
+                location: keyboard::Location::Standard,
+                modifiers: Modifiers::COMMAND,
+                text: None,
+                repeat: false,
+            }),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut Clipboard,
+            &mut Shell::new(&mut messages),
+            &viewport,
+        );
+        assert_eq!(messages, ["search term"]);
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn keyboard_selection_copies_visible_text_to_primary() {

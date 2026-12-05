@@ -263,6 +263,22 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
         let cursor_before = state.cursor();
         let mut messages = Vec::new();
         let mut input_shell = Shell::new(&mut messages);
+        // A field opened by Ctrl+F missed the initial ModifiersChanged event.
+        // Iced's text input uses its cached modifiers to dispatch shortcuts.
+        if state.is_focused()
+            && let Event::Keyboard(keyboard::Event::KeyPressed { modifiers, .. }) = event
+        {
+            self.inner.update(
+                inner,
+                &Event::Keyboard(keyboard::Event::ModifiersChanged(*modifiers)),
+                layout,
+                cursor,
+                renderer,
+                clipboard,
+                &mut input_shell,
+                viewport,
+            );
+        }
         self.inner.update(
             inner,
             commit.as_ref().unwrap_or(event),
