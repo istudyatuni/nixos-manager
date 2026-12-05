@@ -1,4 +1,4 @@
-store-maintenance-title = Store Optimization
+store-maintenance-title = Store Management
 store-disk-usage = Disk usage: { $used } / { $total }
 store-disk-usage-percent = Disk usage { $percent }%: { $used } / { $total }
 store-disk-loading = Disk usage: …

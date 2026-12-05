@@ -1,4 +1,4 @@
-store-maintenance-title = Оптимизация хранилища
+store-maintenance-title = Управление хранилищем
 store-disk-usage = Занято на диске: { $used } / { $total }
 store-disk-usage-percent = Занято на диске { $percent }%: { $used } / { $total }
 store-disk-loading = Занято на диске: …

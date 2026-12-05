@@ -177,7 +177,7 @@ async fn compact_dialog_scrolls_to_the_optimise_button() {
     let size = Size::new(560.0 / 1.5, 420.0 / 1.5);
     let mut view = app.view();
     let (mut tree, node, labels) = layout(&mut view, &renderer, size);
-    let title = labels.bounds("Оптимизация хранилища");
+    let title = labels.bounds("Управление хранилищем");
     let close = labels.bounds(icon::glyph("close"));
     assert!(close.x >= title.x + title.width);
     assert!(labels.contains("/nix/store") && labels.contains("Истории сборок"));
