@@ -13,7 +13,7 @@ use crate::{
     git,
     i18n::I18n,
     rebuild::{self, history::Snapshot},
-    store_clean::{Operation, Outcome},
+    store_clean::{DiskUsage, Operation, Outcome},
     ui::{
         screens::{
             Screen, build_history, cache_settings, overview, settings as settings_screen,
@@ -57,6 +57,7 @@ pub struct App {
     history_refreshing: bool,
     rebuild_interrupt: Option<mpsc::Sender<()>>,
     store_maintenance: store_clean::State,
+    disk_usage_generation: u64,
     pending_close: Option<window::Id>,
     overview: overview::State,
     commands: CommandRunner,
@@ -73,6 +74,7 @@ pub enum Message {
     OpenCacheSettings,
     BuildHistory(build_history::Message),
     StoreMaintenance(store_clean::Message),
+    DiskUsageLoaded(u64, Option<DiskUsage>),
     StoreMaintenanceFinished(Operation, Outcome),
     StoreMaintenanceInterruptFailed(Operation),
     HistoryLoaded(u64, Snapshot),
@@ -126,6 +128,7 @@ impl App {
             history_refreshing: false,
             rebuild_interrupt: None,
             store_maintenance: store_clean::State::default(),
+            disk_usage_generation: 0,
             pending_close: None,
             overview: overview::State::default(),
             commands: CommandRunner::new(journal),
@@ -307,6 +310,12 @@ impl App {
                 self.settings_menu_open = false;
                 self.overview.actions_menu_open = false;
                 self.screen = Screen::StoreMaintenance;
+                return self.refresh_disk_usage();
+            }
+            Message::DiskUsageLoaded(generation, usage) => {
+                if generation == self.disk_usage_generation {
+                    self.store_maintenance.disk_usage_loaded(&self.i18n, usage);
+                }
             }
             Message::StoreMaintenance(message) => return self.update_store_maintenance(message),
             Message::StoreMaintenanceInterruptFailed(operation) => {
@@ -326,6 +335,12 @@ impl App {
                     self.overview.set_journal_expanded(false);
                 }
                 self.store_maintenance.finish(operation, outcome);
+                if self.pending_close.is_none()
+                    && matches!(self.screen, Screen::StoreMaintenance)
+                    && operation != Operation::Estimate
+                {
+                    return self.refresh_disk_usage();
+                }
                 return self.finish_pending_close();
             }
             Message::BuildHistory(message) => return self.update_history(message),

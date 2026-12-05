@@ -1,4 +1,8 @@
 store-maintenance-title = Оптимизация хранилища
+store-disk-usage = Занято на диске: { $used } / { $total }
+store-disk-loading = Занято на диске: …
+store-disk-unavailable = Не удалось определить объём диска.
+store-disk-help = Слева — занятое место, включая системный резерв. Справа — полный объём файловой системы, где находится /nix/store.
 store-clean-title = Очистка
 store-clean-description = Удаление неиспользуемых данных из /nix/store.
 store-clean-hint = Чтобы освободить место от старых поколений NixOS, сначала удалите их в «Истории сборок», затем запустите очистку.
@@ -30,7 +34,8 @@ store-estimate-interrupting = Прерывание оценки…
 store-estimate-interrupt-failed = Не удалось прервать оценку. Попробуйте ещё раз.
 store-estimate-interrupted = Оценка прервана.
 store-estimate-failed = Не удалось оценить объём. Подробности в журнале.
-store-estimate-result = Будет удалено: примерно { $amount } { $unit ->
+store-estimate-result = Будет удалено: примерно { $size }
+store-size = { $amount } { $unit ->
     [mib] МиБ
    *[gib] ГиБ
     }

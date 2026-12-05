@@ -1,15 +1,15 @@
 use fluent_bundle::FluentArgs;
 use iced::{
     Center, Element, Fill, Shrink,
-    widget::{button, column, row, rule, scrollable, space, text, tooltip},
+    widget::{button, column, row, rule, scrollable, space, text, text_editor, tooltip},
 };
 use tokio::sync::mpsc;
 
 use crate::{
     i18n::I18n,
-    store_clean::{Operation, Outcome},
+    store_clean::{DiskUsage, Operation, Outcome},
     ui::{
-        components::{icon_button, popup},
+        components::{icon_button, popup, selectable_text},
         modal,
         style::{TOOLTIP_TEXT_SIZE, buttons, colors, containers, spacing},
     },
@@ -20,13 +20,25 @@ pub enum Message {
     Close,
     Start(Operation),
     Cancel(Operation),
+    SelectDiskUsage(text_editor::Action),
 }
 
-#[derive(Default)]
 pub struct State {
     pub active: Option<Run>,
+    pub disk_usage: selectable_text::Label,
     cleanup_result: Option<(Operation, Outcome)>,
     optimisation_result: Option<Outcome>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            active: None,
+            disk_usage: selectable_text::Label::new(16),
+            cleanup_result: None,
+            optimisation_result: None,
+        }
+    }
 }
 
 pub struct Run {
@@ -82,6 +94,12 @@ impl State {
                 .align_y(Center)
                 .spacing(spacing::LG);
                 let body = column![
+                    row![
+                        self.disk_usage.view(colors::TEXT, Message::SelectDiskUsage),
+                        popup::help(i18n.text("store-disk-help")),
+                    ]
+                    .align_y(Center)
+                    .spacing(spacing::SM),
                     self.section(i18n, Operation::Clean),
                     rule::horizontal(1),
                     self.section(i18n, Operation::Optimise),
@@ -93,6 +111,21 @@ impl State {
             },
             Some(Message::Close),
         )
+    }
+
+    pub fn disk_usage_loaded(&mut self, i18n: &I18n, usage: Option<DiskUsage>) {
+        let label = match usage {
+            Some(usage) => {
+                let mut args = FluentArgs::new();
+                args.set("used", format_size(i18n, usage.used));
+                args.set("total", format_size(i18n, usage.total));
+                // Omit Fluent's invisible isolation marks from the clipboard text.
+                i18n.with_args("store-disk-usage", &args)
+                    .replace(['\u{2068}', '\u{2069}'], "")
+            }
+            None => i18n.text("store-disk-unavailable"),
+        };
+        self.disk_usage.set_text(&label);
     }
 
     fn section<'a>(&self, i18n: &I18n, operation: Operation) -> Element<'a, Message> {
@@ -167,19 +200,25 @@ impl State {
     }
 }
 
+fn format_size(i18n: &I18n, bytes: u64) -> String {
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    let (divisor, unit) = if bytes < GIB {
+        (MIB, "mib")
+    } else {
+        (GIB, "gib")
+    };
+    let mut args = FluentArgs::new();
+    args.set("amount", i18n.decimal(bytes as f64 / divisor as f64));
+    args.set("unit", unit);
+    i18n.with_args("store-size", &args)
+}
+
 fn result_view<'a>(i18n: &I18n, operation: Operation, outcome: &Outcome) -> Element<'a, Message> {
     let (label, color) = match outcome {
         Outcome::Estimated(bytes) => {
-            const MIB: u64 = 1 << 20;
-            const GIB: u64 = 1 << 30;
-            let (divisor, unit) = if *bytes < GIB {
-                (MIB, "mib")
-            } else {
-                (GIB, "gib")
-            };
             let mut args = FluentArgs::new();
-            args.set("amount", i18n.decimal(*bytes as f64 / divisor as f64));
-            args.set("unit", unit);
+            args.set("size", format_size(i18n, *bytes));
             return row![
                 text(i18n.with_args("store-estimate-result", &args)),
                 popup::help(i18n.text("store-estimate-help")),

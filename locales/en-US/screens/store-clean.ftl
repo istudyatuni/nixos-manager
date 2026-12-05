@@ -1,4 +1,8 @@
 store-maintenance-title = Store Optimization
+store-disk-usage = Disk usage: { $used } / { $total }
+store-disk-loading = Disk usage: …
+store-disk-unavailable = Could not read disk usage.
+store-disk-help = The first number is used space, including space reserved by the system. The second is the full capacity of the filesystem containing /nix/store.
 store-clean-title = Cleanup
 store-clean-description = Remove unused data from /nix/store.
 store-clean-hint = To free up space used by old NixOS generations, remove them in Build History first, then run cleanup.
@@ -30,7 +34,8 @@ store-estimate-interrupting = Interrupting the estimate…
 store-estimate-interrupt-failed = Could not interrupt the estimate. Try again.
 store-estimate-interrupted = Estimate interrupted.
 store-estimate-failed = Could not estimate the size. See the logs for details.
-store-estimate-result = To be deleted: approximately { $amount } { $unit ->
+store-estimate-result = To be deleted: approximately { $size }
+store-size = { $amount } { $unit ->
     [mib] MiB
    *[gib] GiB
     }

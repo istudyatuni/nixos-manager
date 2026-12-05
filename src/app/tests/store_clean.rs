@@ -1,6 +1,7 @@
 use iced::{
     Event, Rectangle, Size,
     advanced::{Layout, Shell, clipboard, mouse},
+    widget::text_editor,
     window,
 };
 
@@ -9,7 +10,7 @@ use crate::{
     app::Message,
     config::Config,
     i18n::LanguagePreference,
-    store_clean::{Operation, Outcome},
+    store_clean::{DiskUsage, Operation, Outcome},
     ui::{
         icon,
         screens::{
@@ -21,6 +22,62 @@ use crate::{
 
 fn open() -> Message {
     Message::Overview(overview::Message::OpenStoreMaintenance)
+}
+
+#[tokio::test]
+async fn disk_usage_refreshes_after_store_changes_and_ignores_older_reads() {
+    let mut app = boot_with_cache(Ok(None));
+    app.set_language(LanguagePreference::Russian);
+    let renderer = headless().await;
+    let size = Size::new(800.0, 540.0);
+    assert_eq!(app.update(open()).units(), 1);
+    let first = app.disk_usage_generation;
+    let usage = DiskUsage {
+        used: 512 << 20,
+        total: 3 << 29,
+    };
+    let _ = app.update(Message::DiskUsageLoaded(first, Some(usage)));
+    let labels = layout(&mut app.view(), &renderer, size).2;
+    let help = labels.bounds(icon::glyph("help"));
+    assert!(help.y < labels.bounds("Очистка").y);
+    assert!(
+        labels
+            .focusables
+            .iter()
+            .any(|bounds| (bounds.center_y() - help.center_y()).abs() < 1.0
+                && bounds.x + bounds.width <= help.x)
+    );
+    assert_eq!(
+        app.store_maintenance
+            .disk_usage
+            .perform(text_editor::Action::SelectAll)
+            .as_deref(),
+        Some("Занято на диске: 512 МиБ / 1,5 ГиБ")
+    );
+
+    for (operation, outcome, expected_tasks) in [
+        (Operation::Estimate, Outcome::Estimated(0), 0),
+        (Operation::Clean, Outcome::Interrupted, 1),
+        (Operation::Optimise, Outcome::Failed, 1),
+    ] {
+        let _ = app.update(Message::StoreMaintenance(Action::Start(operation)));
+        assert_eq!(
+            app.update(Message::StoreMaintenanceFinished(operation, outcome))
+                .units(),
+            expected_tasks
+        );
+    }
+
+    let _ = app.update(Message::DiskUsageLoaded(app.disk_usage_generation, None));
+    let _ = app.update(Message::DiskUsageLoaded(first, Some(usage)));
+    assert_eq!(
+        app.store_maintenance
+            .disk_usage
+            .perform(text_editor::Action::SelectAll)
+            .as_deref(),
+        Some("Не удалось определить объём диска.")
+    );
+    assert!(!app.is_busy());
 }
 
 #[test]
@@ -53,7 +110,7 @@ fn operations_open_the_journal_and_collapse_it_only_on_success() {
 async fn compact_dialog_scrolls_to_the_optimise_button() {
     let mut app = boot_with_cache(Ok(None));
     app.set_language(LanguagePreference::Russian);
-    assert_eq!(app.update(open()).units(), 0);
+    assert_eq!(app.update(open()).units(), 1);
     let renderer = headless().await;
     let size = Size::new(560.0 / 1.5, 420.0 / 1.5);
     let mut view = app.view();
@@ -292,12 +349,12 @@ async fn estimate_uses_the_cleanup_controls_and_shows_its_explanation() {
         result.replace(['\u{2068}', '\u{2069}'], ""),
         "Будет удалено: примерно 1,5 ГиБ"
     );
-    let help = labels.bounds(icon::glyph("help"));
-    assert!(
-        help.x >= bounds.x + bounds.width
+    assert!(labels.text.iter().any(|(label, help)| {
+        label == icon::glyph("help")
+            && help.x >= bounds.x + bounds.width
             && bounds.y <= help.center_y()
             && help.center_y() <= bounds.y + bounds.height
-    );
+    }));
 
     for (bytes, expected) in [
         (0, "0 МиБ"),

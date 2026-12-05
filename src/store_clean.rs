@@ -6,6 +6,27 @@ use tokio::{process::Command, sync::mpsc};
 
 use crate::command_runner::{CommandRunner, RunError};
 
+#[derive(Clone, Copy, Debug)]
+pub struct DiskUsage {
+    pub used: u64,
+    pub total: u64,
+}
+
+impl DiskUsage {
+    pub fn read() -> Option<Self> {
+        let stats = rustix::fs::statvfs("/nix/store").ok()?;
+        Self::from_blocks(stats.f_blocks, stats.f_bavail, stats.f_frsize)
+    }
+
+    fn from_blocks(total: u64, available: u64, block_size: u64) -> Option<Self> {
+        let used = total.checked_sub(available)?;
+        Some(Self {
+            used: used.checked_mul(block_size)?,
+            total: total.checked_mul(block_size)?,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Estimate,
@@ -125,6 +146,15 @@ impl Operation {
 mod tests {
     use super::*;
     use std::{ffi::OsStr, time::Duration};
+
+    #[test]
+    fn disk_usage_counts_blocks_unavailable_to_users_as_used() {
+        for (available, used) in [(15, 85), (0, 100), (100, 0)] {
+            let usage = DiskUsage::from_blocks(100, available, 4096).unwrap();
+            assert_eq!(usage.used, used * 4096);
+            assert_eq!(usage.total, 100 * 4096);
+        }
+    }
 
     #[tokio::test]
     async fn collects_only_the_current_commands_summary_and_logs_its_output() {
