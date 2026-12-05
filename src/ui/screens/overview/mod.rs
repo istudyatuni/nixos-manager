@@ -118,9 +118,31 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     responsive(move |size| {
         let compact = size.width < COMPACT_WIDTH || size.height < COMPACT_HEIGHT;
-        let controls = controls(i18n, repository.as_ref(), loading, load_error, state);
+        let (status, journal_run) = match rebuild {
+            Some(run) if run.succeeded() => {
+                let (message, color) = journal::rebuild_status(i18n, run);
+                (
+                    Some(text(message).size(14).color(color).align_x(Center).into()),
+                    None,
+                )
+            }
+            _ => (
+                repository
+                    .as_ref()
+                    .and_then(|repo| download_status(i18n, repo.download, state)),
+                rebuild,
+            ),
+        };
+        let controls = controls(
+            i18n,
+            repository.as_ref(),
+            loading,
+            load_error,
+            state,
+            status,
+        );
         let controls = container(controls).width(Fill).max_width(CARD_WIDTH);
-        let mut journal = container(journal::view(i18n, rebuild, state))
+        let mut journal = container(journal::view(i18n, journal_run, state))
             .width(Fill)
             .max_width(OUTPUT_WIDTH);
         if compact {
@@ -157,9 +179,10 @@ fn controls<'a>(
     loading: bool,
     load_error: bool,
     state: &'a State,
+    status: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     match repository {
-        Some(repository) => configured(i18n, repository, state),
+        Some(repository) => configured(i18n, repository, state, status),
         None => {
             let prompt = if loading {
                 "app-loading-settings"
@@ -178,7 +201,7 @@ fn controls<'a>(
                         .align_x(Center),
                 );
             }
-            container(content).center_x(Fill).into()
+            container(content.push(status)).center_x(Fill).into()
         }
     }
 }
@@ -222,6 +245,7 @@ fn configured<'a>(
     i18n: &I18n,
     repository: &Repository<'_>,
     state: &'a State,
+    status: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let mut args = FluentArgs::new();
     args.set("path", repository.path.to_string_lossy());
@@ -339,11 +363,7 @@ fn configured<'a>(
                 .align_x(Center),
         );
     }
-    if let Some(status) = download_status(i18n, repository.download, state) {
-        content = content.push(status);
-    }
-
-    container(content)
+    container(content.push(status))
         .width(Fill)
         .padding(spacing::XL)
         .style(containers::card)

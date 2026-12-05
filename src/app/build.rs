@@ -3,7 +3,10 @@ use std::sync::Arc;
 use iced::{Task, futures::SinkExt, stream, window};
 use tokio::sync::mpsc;
 
-use crate::{rebuild, ui::screens::Screen};
+use crate::{
+    rebuild,
+    ui::screens::{Screen, overview},
+};
 
 use super::{App, Message};
 
@@ -93,6 +96,8 @@ impl App {
                 rebuild::Event::Finished(outcome) => {
                     if outcome.is_ok() {
                         self.overview.set_journal_expanded(false);
+                        self.download = overview::DownloadStatus::Idle;
+                        self.overview.set_download_error(&self.i18n, &self.download);
                     }
                     if !run.ready && matches!(outcome, Err(rebuild::Error::BuildResult)) {
                         self.built = None;

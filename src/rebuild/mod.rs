@@ -177,6 +177,10 @@ impl Run {
     pub fn is_running(&self) -> bool {
         self.outcome.is_none()
     }
+
+    pub fn succeeded(&self) -> bool {
+        matches!(self.outcome, Some(Ok(())))
+    }
 }
 
 #[derive(Clone)]

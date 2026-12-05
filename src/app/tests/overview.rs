@@ -111,6 +111,50 @@ fn journal_collapses_after_successful_cache_connection() {
 }
 
 #[tokio::test]
+async fn successful_rebuild_replaces_the_branch_status_until_the_next_download() {
+    let mut app = boot_with_cache(Ok(None));
+    app.config = Some(Config {
+        repository: "https://github.com/example/config".into(),
+        ..Config::default()
+    });
+    app.git_available = true;
+    let renderer = headless().await;
+    let size = Size::new(800.0, 600.0);
+    let synced = app.i18n.text("overview-download-success");
+    let journal = app.i18n.text("overview-journal-title");
+
+    for (boot, activate, key) in [
+        (false, false, "overview-rebuild-build-success"),
+        (false, true, "overview-rebuild-activate-success"),
+        (true, false, "overview-rebuild-boot-success"),
+        (true, true, "overview-rebuild-switch-success"),
+    ] {
+        let _ = app.update(Message::Downloaded(Ok(git::WorkingCopy::default())));
+        assert!(layout(&mut app.view(), &renderer, size).2.contains(&synced));
+        app.rebuild = Some(rebuild::Run::new(rebuild::Steps { boot, activate }, false));
+        let _ = app.update(Message::Rebuild(rebuild::Event::Finished(Ok(()))));
+
+        let success = app.i18n.text(key);
+        let labels = layout(&mut app.view(), &renderer, size).2;
+        assert!(!labels.contains(&synced));
+        assert!(labels.bounds(&success).y < labels.bounds(&journal).y);
+        assert_eq!(
+            labels
+                .text
+                .iter()
+                .filter(|(label, _)| label == &success)
+                .count(),
+            1
+        );
+
+        let _ = app.update(Message::Overview(overview::Message::Download));
+        let labels = layout(&mut app.view(), &renderer, size).2;
+        assert!(labels.contains(&app.i18n.text("overview-download-running")));
+        assert!(!labels.contains(&success));
+    }
+}
+
+#[tokio::test]
 async fn journal_icons_keep_alignment_and_show_tooltips_above() {
     let mut app = boot_with_cache(Ok(None));
     app.set_language(LanguagePreference::Russian);
