@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use crate::{SYSTEM_PROFILE, system_script};
@@ -45,6 +46,7 @@ impl Target {
 
 pub struct State {
     pub targets: BTreeMap<PathBuf, Target>,
+    pub generation_dates: BTreeMap<u64, SystemTime>,
     pub current: Option<PathBuf>,
     pub complete: bool,
 }
@@ -66,6 +68,7 @@ impl State {
         resolve: impl Fn(&Path) -> Option<PathBuf>,
     ) -> Self {
         let mut targets = BTreeMap::<PathBuf, Target>::new();
+        let mut generation_dates = BTreeMap::new();
         let mut complete = true;
         let directory = profile.parent().expect("system profile has a parent");
         match fs::read_dir(directory) {
@@ -77,10 +80,13 @@ impl State {
                     };
                     let path = entry.path();
                     if let Some(number) = generation_number(&path) {
-                        match entry.file_type() {
-                            Ok(kind) if kind.is_symlink() => {
+                        match fs::symlink_metadata(&path) {
+                            Ok(metadata) if metadata.is_symlink() => {
                                 if let Some(system) = resolve(&path) {
                                     targets.entry(system).or_default().generations.push(number);
+                                    if let Ok(created) = metadata.created() {
+                                        generation_dates.insert(number, created);
+                                    }
                                 }
                             }
                             Ok(_) => {}
@@ -123,6 +129,7 @@ impl State {
         }
         Self {
             targets,
+            generation_dates,
             current,
             complete,
         }

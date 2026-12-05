@@ -337,6 +337,14 @@ async fn build_history_copies_paths_generations_and_build_details() {
         .to_string();
     let _ = app.update(Message::Overview(overview::Message::OpenBuildHistory));
     let mut snapshot = history::Snapshot::default();
+    let created_at = "2001-02-03T04:05:06Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    snapshot.generation_dates.insert(3, created_at);
+    let created_at = created_at
+        .with_timezone(&chrono::Local)
+        .format("%-m/%-d/%Y, %-I:%M:%S %p")
+        .to_string();
     snapshot.targets.push(history::Target {
         kernel_version: None,
         store_path: store_path.into(),
@@ -381,7 +389,7 @@ async fn build_history_copies_paths_generations_and_build_details() {
 
     for (index, fragments) in [
         vec![store_path],
-        vec!["generation", "3"],
+        vec!["generation", "3", &created_at],
         vec!["generation", "2"],
         vec![&built_at, "main", &revision[..8]],
     ]

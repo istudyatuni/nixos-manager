@@ -196,7 +196,7 @@ impl State {
         self.groups = snapshot
             .targets
             .iter()
-            .map(|target| TargetDetails::new(i18n, target))
+            .map(|target| TargetDetails::new(i18n, target, snapshot))
             .collect();
         if !snapshot.unavailable {
             for removal in std::mem::take(&mut self.marked) {
@@ -404,10 +404,10 @@ struct EntryDetails {
 }
 
 impl TargetDetails {
-    fn new(i18n: &I18n, target: &Target) -> Self {
+    fn new(i18n: &I18n, target: &Target, snapshot: &Snapshot) -> Self {
         let system = &target.system;
         let generations = system.generations.iter().map(|&number| EntryDetails {
-            label: Content::with_text(&generation_label(i18n, number)),
+            label: Content::with_text(&generation_label(i18n, number, snapshot)),
             profile_selected: system.profile_selected && system.selected_generation == Some(number),
             removal: target.generation_removal(number),
         });
@@ -510,10 +510,15 @@ impl TargetDetails {
     }
 }
 
-fn generation_label(i18n: &I18n, number: u64) -> String {
+fn generation_label(i18n: &I18n, number: u64, snapshot: &Snapshot) -> String {
     let mut args = FluentArgs::new();
     args.set("number", number.to_string());
-    i18n.with_args("history-generation", &args)
+    if let Some(date) = snapshot.generation_dates.get(&number) {
+        args.set("timestamp", date.timestamp());
+        i18n.with_args("history-generation-with-date", &args)
+    } else {
+        i18n.with_args("history-generation", &args)
+    }
 }
 
 fn target_group<'a>(

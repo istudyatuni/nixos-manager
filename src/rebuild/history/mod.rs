@@ -22,7 +22,7 @@ use crate::config::{prepare_json, read_json};
 const VERSION: u32 = 1;
 const HISTORY_FILE: &str = "history.json";
 const AUTO_ROOTS: &str = "/nix/var/nix/gcroots/auto";
-mod kernel;
+mod generations;
 mod removal;
 pub(super) use nixos_manager_apply_protocol::system::{current_system, resolve_system};
 pub use removal::{Removal, remove};
@@ -135,6 +135,7 @@ pub(super) enum Outcome {
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub targets: Vec<Target>,
+    pub generation_dates: BTreeMap<u64, DateTime<Utc>>,
     pub quick_rollback: Option<QuickRollback>,
     pub unavailable: bool,
     switch_boot_target: Option<PathBuf>,
@@ -433,7 +434,10 @@ impl History {
 
     fn snapshot(&self) -> Snapshot {
         let SystemState {
-            targets, current, ..
+            targets,
+            generation_dates,
+            current,
+            ..
         } = SystemState::read();
         let mut targets: BTreeMap<_, _> = targets
             .into_iter()
@@ -486,6 +490,10 @@ impl History {
         });
         Snapshot {
             targets,
+            generation_dates: generation_dates
+                .into_iter()
+                .map(|(number, date)| (number, DateTime::from(date)))
+                .collect(),
             quick_rollback,
             unavailable: false,
             switch_boot_target,
@@ -517,11 +525,11 @@ impl History {
 }
 
 pub async fn snapshot(runner: crate::command_runner::CommandRunner) -> Snapshot {
-    let versions = kernel::generation_versions(&runner).await;
+    let generations = generations::GenerationList::read(&runner).await;
     tokio::task::spawn_blocking(move || {
         let mut snapshot = read_snapshot();
         for target in &mut snapshot.targets {
-            target.kernel_version = kernel::version_for(target, &versions);
+            target.kernel_version = generations.kernel_version_for(target);
         }
         snapshot
     })

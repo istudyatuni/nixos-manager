@@ -9,24 +9,27 @@ fn history_uses_generation_kernel_versions_and_falls_back_to_unambiguous_modules
     let mut target = Target::new(temp.path());
     let modules = temp.path().join("kernel-modules/lib/modules");
     fs::create_dir_all(modules.join("6.1.1-custom"))?;
-    let versions = kernel::parse_versions(
+    let generations = generations::GenerationList::parse(
         br#"[
-        {"generation":1,"kernelVersion":"6.1.2","current":false},
+        {"generation":1,"kernelVersion":"6.1.2"},
         {"generation":3,"kernelVersion":"Unknown\n"},
         {"generation":2}
     ]"#,
     );
     assert_eq!(
-        kernel::version_for(&target, &versions).as_deref(),
+        generations.kernel_version_for(&target).as_deref(),
         Some("6.1.1-custom")
     );
     target.system.generations = vec![3, 2, 1];
     assert_eq!(
-        kernel::version_for(&target, &versions).as_deref(),
+        generations.kernel_version_for(&target).as_deref(),
         Some("6.1.2")
     );
     fs::create_dir(modules.join("6.1.3"))?;
-    assert_eq!(kernel::version_for(&target, &BTreeMap::new()), None);
+    assert_eq!(
+        generations::GenerationList::default().kernel_version_for(&target),
+        None
+    );
     Ok(())
 }
 
@@ -275,6 +278,14 @@ fn discovers_profile_generations_and_independent_live_statuses() -> io::Result<(
         )
     };
     let system = discover();
+    for number in [2, 5] {
+        let link = directory.join(format!("system-{number}-link"));
+        assert_eq!(
+            system.generation_dates.get(&number).copied(),
+            fs::symlink_metadata(link)?.created().ok()
+        );
+    }
+    assert!(!system.generation_dates.contains_key(&9));
     let targets = system.targets;
     assert_eq!(system.current, Some(active.clone()));
     assert_eq!(targets.len(), 2);
