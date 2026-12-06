@@ -33,6 +33,10 @@ fn main() -> iced::Result {
             size: Size::new(800.0, 540.0),
             min_size: Some(Size::new(560.0, 420.0)),
             exit_on_close_request: false,
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: env!("CARGO_PKG_NAME").into(),
+                ..Default::default()
+            },
             ..window::Settings::default()
         })
         .run()
