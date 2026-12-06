@@ -4,7 +4,7 @@ use iced::{
     widget::{column, container, row, text},
 };
 
-use super::{Interrupt, Message, SearchAction, State, selection};
+use super::{Interrupt, Message, SearchAction, State};
 use crate::{
     i18n::I18n,
     rebuild::{Error, Run, Step},
@@ -36,23 +36,13 @@ pub fn view<'a>(
     .spacing(spacing::MD);
 
     if let Some(run) = run {
-        let status = if has_error(run) {
-            selection::view(
-                &state.rebuild_error,
-                selection::Target::RebuildError,
-                Font::DEFAULT,
-                14,
-                colors::DANGER,
-            )
-        } else {
-            let (message, color) = rebuild_status(i18n, run);
+        let (message, color) = rebuild_status(i18n, run);
+        content = content.push(
             text(message)
                 .size(14)
                 .color(color)
-                .wrapping(text::Wrapping::WordOrGlyph)
-                .into()
-        };
-        content = content.push(status);
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
     }
     if state.journal_expanded {
         content = content.push(log(i18n, state));
@@ -201,11 +191,6 @@ fn search_bar(
         .padding(spacing::SM)
         .style(containers::card)
         .into()
-}
-
-pub(super) fn has_error(run: &Run) -> bool {
-    run.outcome
-        .is_some_and(|outcome| matches!(outcome, Err(error) if !matches!(error, Error::Cancelled)))
 }
 
 pub(crate) fn rebuild_status(i18n: &I18n, run: &Run) -> (String, Color) {

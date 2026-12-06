@@ -239,6 +239,50 @@ async fn successful_rebuild_replaces_the_branch_status_until_the_next_download()
 }
 
 #[tokio::test]
+async fn rebuild_error_replaces_download_status_above_the_journal() {
+    let mut app = boot_with_cache(Ok(None));
+    app.config = Some(Config {
+        repository: "https://github.com/example/config".into(),
+        ..Config::default()
+    });
+    app.git_available = true;
+    let _ = app.update(Message::Downloaded(Ok((
+        git::WorkingCopy::default(),
+        git::DownloadChange::Updated,
+    ))));
+    app.rebuild = Some(rebuild::Run::new(rebuild::Steps::default(), false));
+    let _ = app.update(Message::Rebuild(rebuild::Event::Finished(Err(
+        rebuild::Error::MissingFlake,
+    ))));
+    assert_eq!(
+        app.overview.rebuild_error.text(),
+        app.i18n.text("overview-rebuild-missing-flake")
+    );
+
+    let renderer = headless().await;
+    let size = Size::new(800.0, 600.0);
+    for expanded in [false, true] {
+        app.overview.set_journal_expanded(expanded);
+        let labels = layout(&mut app.view(), &renderer, size).2;
+        let download = labels.bounds(&app.i18n.text("overview-download"));
+        let journal = labels.bounds(&app.i18n.text("overview-journal-title"));
+        assert!(
+            labels
+                .focusables
+                .iter()
+                .any(|bounds| bounds.y > download.y + download.height
+                    && bounds.y + bounds.height < journal.y)
+        );
+        assert!(!labels.contains(&app.i18n.text("overview-download-success")));
+    }
+
+    let _ = app.update(Message::Overview(overview::Message::Download));
+    assert!(app.overview.rebuild_error.is_empty());
+    let labels = layout(&mut app.view(), &renderer, size).2;
+    assert!(labels.contains(&app.i18n.text("overview-download-running")));
+}
+
+#[tokio::test]
 async fn journal_icons_keep_alignment_and_show_tooltips_above() {
     let mut app = boot_with_cache(Ok(None));
     app.set_language(LanguagePreference::Russian);

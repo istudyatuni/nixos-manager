@@ -132,6 +132,16 @@ pub fn view<'a>(
     responsive(move |size| {
         let compact = size.width < COMPACT_WIDTH || size.height < COMPACT_HEIGHT;
         let (status, journal_run) = match journal.rebuild {
+            Some(run) if run.failed() => (
+                Some(selectable_text::centered(
+                    &state.rebuild_error,
+                    Font::DEFAULT,
+                    14,
+                    colors::DANGER,
+                    |action| Message::SelectText(selection::Target::RebuildError, action),
+                )),
+                None,
+            ),
             Some(run) if run.succeeded() => {
                 let (message, color) = journal::rebuild_status(i18n, run);
                 (

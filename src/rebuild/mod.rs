@@ -180,6 +180,10 @@ impl Run {
     pub fn succeeded(&self) -> bool {
         matches!(self.outcome, Some(Ok(())))
     }
+
+    pub fn failed(&self) -> bool {
+        matches!(self.outcome, Some(Err(error)) if !matches!(error, Error::Cancelled))
+    }
 }
 
 #[derive(Clone)]

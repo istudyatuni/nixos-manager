@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use fluent_bundle::FluentArgs;
 use iced::{
-    Color, Element, Font, Task,
+    Task,
     widget::text_editor::{Action, Content},
 };
 
@@ -126,7 +126,7 @@ impl State {
     }
 
     pub fn set_rebuild_error(&mut self, i18n: &I18n, run: Option<&Run>) {
-        self.rebuild_error = match run.filter(|run| journal::has_error(run)) {
+        self.rebuild_error = match run.filter(|run| run.failed()) {
             Some(run) => Content::with_text(&journal::rebuild_status(i18n, run).0),
             None => Content::new(),
         };
@@ -179,16 +179,4 @@ fn repository_status(
     // Fluent isolates interpolations. Keep copied branch names and commit hashes clean.
     i18n.with_args(key, &args)
         .replace(['\u{2068}', '\u{2069}'], "")
-}
-
-pub fn view(
-    content: &Content,
-    target: Target,
-    font: Font,
-    size: u32,
-    color: Color,
-) -> Element<'_, Message> {
-    selectable_text::view(content, font, size, color, move |action| {
-        Message::SelectText(target, action)
-    })
 }

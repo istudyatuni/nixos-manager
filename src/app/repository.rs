@@ -1,7 +1,7 @@
 use iced::Task;
 
 use crate::{
-    git, rebuild,
+    git,
     ui::screens::{Screen, overview},
 };
 
@@ -18,9 +18,8 @@ impl App {
             .filter(|config| config.repository_path().is_some())
             .cloned()
         {
-            if self.rebuild.as_ref().is_some_and(rebuild::Run::succeeded) {
-                self.rebuild = None;
-            }
+            self.rebuild = None;
+            self.overview.set_rebuild_error(&self.i18n, None);
             self.download = overview::DownloadStatus::Running;
             self.overview.set_journal_expanded(true);
             self.overview.set_download_error(&self.i18n, &self.download);

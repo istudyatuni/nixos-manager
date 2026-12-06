@@ -95,15 +95,17 @@ impl App {
                     }
                 }
                 rebuild::Event::Finished(outcome) => {
-                    if outcome.is_ok() {
+                    run.outcome = Some(outcome);
+                    if run.succeeded() {
                         self.overview.set_journal_expanded(false);
+                    }
+                    if run.succeeded() || run.failed() {
                         self.download = overview::DownloadStatus::Idle;
                         self.overview.set_download_error(&self.i18n, &self.download);
                     }
                     if !run.ready && matches!(outcome, Err(rebuild::Error::BuildResult)) {
                         self.built = None;
                     }
-                    run.outcome = Some(outcome);
                     self.rebuild_interrupt = None;
                     if !matches!(&self.screen, Screen::CacheSettings(state) if state.busy())
                         && let Some(id) = self.pending_close.take()
