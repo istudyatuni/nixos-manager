@@ -288,7 +288,7 @@ async fn both_operations_remain_exclusive_in_the_background_and_keep_separate_re
         let _ = app.update(Message::StoreMaintenance(Action::Close));
         let labels = layout(&mut app.view(), &renderer, size).2;
         let notice_bounds = labels.bounds(notice);
-        assert!(notice_bounds.x + notice_bounds.width > size.width - 32.0);
+        assert!((0.0..32.0).contains(&notice_bounds.x));
         assert!(notice_bounds.y + notice_bounds.height > size.height - 32.0);
         for action in [
             Message::OpenSettingsMenu,

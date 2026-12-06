@@ -60,7 +60,7 @@ impl App {
         layers
             .push(
                 container(card)
-                    .align_right(Fill)
+                    .align_left(Fill)
                     .align_bottom(Fill)
                     .padding(spacing::XL),
             )

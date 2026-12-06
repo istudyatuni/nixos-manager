@@ -151,7 +151,7 @@ async fn configuration_build_notice_is_visible_over_settings_only_during_build()
         if visible {
             let (label, bounds) = labels.text.last().unwrap();
             assert!(label.contains(build) && label.ends_with('…'));
-            assert!(bounds.x + bounds.width > size.width - 32.0);
+            assert!((0.0..32.0).contains(&bounds.x));
             assert!(bounds.y + bounds.height > size.height - 32.0);
 
             for (total, notice) in [
@@ -168,7 +168,7 @@ async fn configuration_build_notice_is_visible_over_settings_only_during_build()
                 let labels = layout(&mut app.view(), &renderer, size).2;
                 let (label, bounds) = labels.text.last().unwrap();
                 assert_eq!(label.replace(['\u{2068}', '\u{2069}'], ""), notice);
-                assert!(bounds.x + bounds.width > size.width - 32.0);
+                assert!((0.0..32.0).contains(&bounds.x));
                 assert!(bounds.y + bounds.height > size.height - 32.0);
             }
             app.rebuild.as_mut().unwrap().interrupting = true;
