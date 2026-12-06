@@ -21,6 +21,33 @@ use super::support::{Labels, boot_with_cache, headless, layout};
 mod activation;
 mod removal;
 
+#[test]
+fn kernel_versions_are_requested_only_while_build_history_is_open() {
+    let mut app = boot_with_cache(Ok(None));
+    let mut snapshot = history::Snapshot::default();
+    snapshot.targets.push(history::Target {
+        store_path: "/nix/store/example".into(),
+        builds: Vec::new(),
+        system: SystemTarget::default(),
+        kernel_version: None,
+    });
+    let read = |generation| Message::HistoryRead(generation, snapshot.clone());
+    assert_eq!(app.update(read(app.history_generation)).units(), 0);
+    assert!(app.history.is_some());
+
+    // Open the dialog while a background read is already in flight.
+    let _ = app.refresh_history();
+    let generation = app.history_generation;
+    let _ = app.update(Message::Overview(overview::Message::OpenBuildHistory));
+    assert_eq!(app.update(read(generation - 1)).units(), 0);
+    assert_eq!(app.update(read(generation)).units(), 1);
+    let _ = app.update(Message::HistoryLoaded(generation, snapshot.clone()));
+
+    let _ = app.refresh_history();
+    let _ = app.update(Message::DismissDialog);
+    assert_eq!(app.update(read(app.history_generation)).units(), 0);
+}
+
 #[tokio::test]
 async fn build_history_menu_requires_a_repository_and_shows_system_configurations() {
     use crate::ui::style::{TOOLTIP_TEXT_SIZE, spacing};

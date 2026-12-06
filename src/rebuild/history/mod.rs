@@ -142,6 +142,28 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub async fn with_kernel_versions(
+        mut self,
+        runner: crate::command_runner::CommandRunner,
+    ) -> Self {
+        let generations = generations::GenerationList::read(&runner).await;
+        tokio::task::spawn_blocking(move || {
+            for target in &mut self.targets {
+                target.kernel_version = generations.kernel_version_for(target);
+            }
+            self
+        })
+        .await
+        .unwrap_or_else(|_| Self::unavailable())
+    }
+
+    fn unavailable() -> Self {
+        Self {
+            unavailable: true,
+            ..Self::default()
+        }
+    }
+
     pub fn contains_build(&self, build: &Build) -> bool {
         self.targets
             .iter()
@@ -524,20 +546,10 @@ impl History {
     }
 }
 
-pub async fn snapshot(runner: crate::command_runner::CommandRunner) -> Snapshot {
-    let generations = generations::GenerationList::read(&runner).await;
-    tokio::task::spawn_blocking(move || {
-        let mut snapshot = read_snapshot();
-        for target in &mut snapshot.targets {
-            target.kernel_version = generations.kernel_version_for(target);
-        }
-        snapshot
-    })
-    .await
-    .unwrap_or_else(|_| Snapshot {
-        unavailable: true,
-        ..Snapshot::default()
-    })
+pub async fn snapshot() -> Snapshot {
+    tokio::task::spawn_blocking(read_snapshot)
+        .await
+        .unwrap_or_else(|_| Snapshot::unavailable())
 }
 
 fn read_snapshot() -> Snapshot {

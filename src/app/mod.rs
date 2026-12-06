@@ -77,6 +77,7 @@ pub enum Message {
     DiskUsageLoaded(u64, Option<DiskUsage>),
     StoreMaintenanceFinished(Operation, Outcome),
     StoreMaintenanceInterruptFailed(Operation),
+    HistoryRead(u64, Snapshot),
     HistoryLoaded(u64, Snapshot),
     HistoryRemoved(Result<(), rebuild::Error>),
     Overview(overview::Message),
@@ -345,6 +346,9 @@ impl App {
                 return self.finish_pending_close();
             }
             Message::BuildHistory(message) => return self.update_history(message),
+            Message::HistoryRead(generation, snapshot) => {
+                return self.history_read(generation, snapshot);
+            }
             Message::HistoryLoaded(generation, snapshot) => {
                 self.history_loaded(generation, snapshot)
             }

@@ -29,9 +29,27 @@ impl App {
         self.history = None;
         self.history_generation += 1;
         let generation = self.history_generation;
-        Task::perform(history::snapshot(self.commands.clone()), move |snapshot| {
-            Message::HistoryLoaded(generation, snapshot)
+        Task::perform(history::snapshot(), move |snapshot| {
+            Message::HistoryRead(generation, snapshot)
         })
+    }
+
+    pub(super) fn history_read(
+        &mut self,
+        generation: u64,
+        snapshot: history::Snapshot,
+    ) -> Task<Message> {
+        if generation == self.history_generation
+            && matches!(self.screen, Screen::BuildHistory(_))
+            && !snapshot.targets.is_empty()
+        {
+            return Task::perform(
+                snapshot.with_kernel_versions(self.commands.clone()),
+                move |snapshot| Message::HistoryLoaded(generation, snapshot),
+            );
+        }
+        self.history_loaded(generation, snapshot);
+        Task::none()
     }
 
     pub(super) fn history_loaded(&mut self, generation: u64, snapshot: history::Snapshot) {
