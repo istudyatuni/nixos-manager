@@ -36,7 +36,12 @@ case "${0##*/}" in
                 printf ','
                 bytes=4440
             fi
-            printf '"path-%s":{"references":["unused metadata"],"narSize":%s}' "$count" "$bytes"
+            if [ "$TEST_MODE" = missing-path ] && [ "$count" -eq 0 ]; then
+                printf '"path-%s":null' "$count"
+                printf "don't know how to build these paths:\n  %s\n" "$path" >&2
+            else
+                printf '"path-%s":{"references":["unused metadata"],"narSize":%s}' "$count" "$bytes"
+            fi
             count=$((count + 1))
         done
         [ "$count" -eq "$TEST_PATH_COUNT" ]

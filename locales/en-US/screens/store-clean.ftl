@@ -42,4 +42,4 @@ store-size = { $amount } { $unit ->
     [mib] MiB
    *[gib] GiB
     }
-store-estimate-help = The estimate adds up the Nix archive (NAR) sizes of the paths. Hard-linked files can share one copy on disk. The set of paths may also change before cleanup.
+store-estimate-help = The sum of the known paths’ sizes in Nix archive (NAR) format. Hard links can cause the same data to be counted more than once.

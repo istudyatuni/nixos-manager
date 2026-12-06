@@ -77,7 +77,8 @@ fn sum_info<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error>
 
         fn visit_map<A: MapAccess<'de>>(self, mut info: A) -> Result<u64, A::Error> {
             let mut total = 0u64;
-            while let Some((_, entry)) = info.next_entry::<IgnoredAny, PathInfo>()? {
+            while let Some((_, entry)) = info.next_entry::<IgnoredAny, Option<PathInfo>>()? {
+                let Some(entry) = entry else { continue };
                 total = total
                     .checked_add(entry.nar_size)
                     .ok_or_else(|| A::Error::custom("total NAR size overflow"))?;
@@ -99,6 +100,10 @@ mod tests {
     fn sums_nar_sizes_and_rejects_invalid_or_incomplete_reports() {
         let report = r#"{"info":{"go":{"references":["another-path"],"narSize":239090592},"other":{"narSize":4440}},"storeDir":"/nix/store","version":2}"#;
         assert_eq!(sum_sizes(report.as_bytes()).unwrap(), 239095032);
+        assert_eq!(
+            sum_sizes(br#"{"info":{"gone":null},"version":2}"#.as_slice()).unwrap(),
+            0
+        );
         for report in [
             r#"{"info":{"a":{}},"version":2}"#,
             r#"{"info":{"a":{"narSize":-1}},"version":2}"#,
@@ -131,6 +136,7 @@ mod tests {
         for (count, mode, expected) in [
             (0, "success", Outcome::Estimated(0)),
             (2, "success", Outcome::Estimated(7824)),
+            (2, "missing-path", Outcome::Estimated(4440)),
             (4096, "success", Outcome::Estimated(3384 + 4095 * 4440)),
             (2, "list-failure", Outcome::Failed),
             (2, "query-failure", Outcome::Failed),
@@ -165,11 +171,16 @@ mod tests {
             while let Ok(line) = logs.try_recv() {
                 diagnostics.push(line.text);
             }
+            let mut expected = vec!["looking for roots", "reading path information"];
+            if mode == "missing-path" {
+                expected.extend([
+                    "don't know how to build these paths:",
+                    "  /nix/store/path-0",
+                ]);
+            }
             diagnostics.sort();
-            assert_eq!(
-                diagnostics,
-                ["looking for roots", "reading path information"]
-            );
+            expected.sort();
+            assert_eq!(diagnostics, expected);
         }
     }
 
