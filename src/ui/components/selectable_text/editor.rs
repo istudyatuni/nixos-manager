@@ -1,5 +1,5 @@
 use iced::{
-    Color, Element, Event, Font, Length, Pixels, Rectangle, Renderer, Size, Theme, Vector,
+    Event, Font, Length, Pixels, Rectangle, Renderer, Size, Theme, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget,
         graphics::text::Paragraph,
@@ -9,34 +9,18 @@ use iced::{
         widget::{Operation, Tree, tree},
     },
     alignment,
-    widget::text_editor::{Action, Content, TextEditor},
+    widget::text_editor::{Content, State, TextEditor},
 };
 
-pub fn centered<'a, Message: Clone + 'a>(
-    content: &'a Content,
-    font: Font,
-    size: u32,
-    color: Color,
-    on_action: impl Fn(Action) -> Message + 'a,
-) -> Element<'a, Message> {
-    Element::new(Centered {
-        editor: super::editor(content, font, size, color, on_action),
-        content,
-        size: Pixels(size as f32),
-        font,
-    })
+pub(super) struct SelectableEditor<'a, Message> {
+    pub(super) editor: TextEditor<'a, PlainText, Message>,
+    pub(super) content: &'a Content,
+    pub(super) size: Pixels,
+    pub(super) font: Font,
+    pub(super) centered: bool,
 }
 
-// TextEditor has no horizontal alignment. Apply the same offset to the
-// drawing and hit testing of each visual line, keeping its native selection.
-struct Centered<'a, Message> {
-    editor: TextEditor<'a, PlainText, Message>,
-    content: &'a Content,
-    size: Pixels,
-    font: Font,
-}
-
-impl<Message: Clone> Widget<Message, Theme, Renderer> for Centered<'_, Message> {
+impl<Message: Clone> Widget<Message, Theme, Renderer> for SelectableEditor<'_, Message> {
     fn tag(&self) -> tree::Tag {
         self.editor.tag()
     }
@@ -55,7 +39,12 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Centered<'_, Message> 
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let size = self.editor.layout(tree, renderer, limits).size();
+        let node = self.editor.layout(tree, renderer, limits);
+        if !self.centered {
+            return node;
+        }
+        // Use the same offset for drawing and hit testing each centered visual line.
+        let size = node.size();
         let paragraph = Paragraph::with_text(text::Text {
             content: &self.content.text(),
             bounds: size,
@@ -90,6 +79,22 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Centered<'_, Message> 
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        // Iced paints a caret whenever a focused editor has no selection.
+        // Use unfocused state only for painting so keyboard and drag events retain real focus.
+        let unfocused;
+        let tree = if tree.state.downcast_ref::<State<PlainText>>().is_focused()
+            && self.content.cursor().selection.is_none()
+        {
+            unfocused = Tree::new(&self.editor as &dyn Widget<Message, Theme, Renderer>);
+            &unfocused
+        } else {
+            tree
+        };
+        if !self.centered {
+            self.editor
+                .draw(tree, renderer, theme, style, layout, cursor, viewport);
+            return;
+        }
         let bounds = layout.bounds();
         for line in layout.children() {
             let line = line.bounds();
@@ -119,6 +124,23 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Centered<'_, Message> 
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        // Let Iced refresh its focus/hover status without requesting a caret blink or IME.
+        if matches!(
+            event,
+            Event::Window(iced::window::Event::RedrawRequested(_))
+        ) {
+            self.editor.update(
+                tree,
+                event,
+                layout,
+                cursor,
+                renderer,
+                clipboard,
+                &mut Shell::new(&mut Vec::new()),
+                viewport,
+            );
+            return;
+        }
         let bounds = layout.bounds();
         if let Some(mut point) = cursor.position_over(bounds)
             && let Some(line) = layout
@@ -161,11 +183,82 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Centered<'_, Message> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::components::icon;
+    use crate::ui::components::{icon, selectable_text::centered};
     use iced::{
-        Point,
+        Color, Point,
         advanced::{clipboard, renderer::Headless},
     };
+
+    #[tokio::test]
+    async fn focusing_selectable_text_does_not_draw_or_schedule_a_caret() {
+        let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+            .await
+            .unwrap();
+        let content = Content::with_text("Selectable text");
+        let size = Size::new(200, 32);
+        let viewport = Rectangle::with_size(Size::new(200.0, 32.0));
+        for mut view in [
+            crate::ui::components::selectable_text::view(
+                &content,
+                Font::DEFAULT,
+                16,
+                Color::WHITE,
+                |a| a,
+            ),
+            centered(&content, Font::DEFAULT, 16, Color::WHITE, |a| a),
+        ] {
+            let widget = view.as_widget_mut();
+            let mut tree = Tree::new(&*widget);
+            let node = widget.layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, viewport.size()),
+            );
+            let layout = Layout::new(&node);
+            let pointer = mouse::Cursor::Available(layout.bounds().center());
+            let snapshot = |renderer: &mut Renderer, tree: &Tree, widget: &dyn Widget<_, _, _>| {
+                renderer.reset(viewport);
+                widget.draw(
+                    tree,
+                    renderer,
+                    &Theme::Dark,
+                    &renderer::Style::default(),
+                    layout,
+                    pointer,
+                    &viewport,
+                );
+                renderer.screenshot(size, 1.0, Color::BLACK)
+            };
+            let initial = snapshot(&mut renderer, &tree, widget);
+            let mut messages = Vec::new();
+            widget.update(
+                &mut tree,
+                &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                layout,
+                pointer,
+                &renderer,
+                &mut clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &viewport,
+            );
+            assert!(tree.state.downcast_ref::<State<PlainText>>().is_focused());
+            let mut shell = Shell::new(&mut messages);
+            widget.update(
+                &mut tree,
+                &Event::Window(iced::window::Event::RedrawRequested(
+                    iced::time::Instant::now(),
+                )),
+                layout,
+                pointer,
+                &renderer,
+                &mut clipboard::Null,
+                &mut shell,
+                &viewport,
+            );
+            assert_eq!(shell.redraw_request(), iced::window::RedrawRequest::Wait);
+            assert!(snapshot(&mut renderer, &tree, widget) == initial);
+        }
+    }
 
     #[tokio::test]
     async fn wrapped_lines_are_centered_and_selectable_at_their_drawn_position() {

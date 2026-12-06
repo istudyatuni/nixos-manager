@@ -1,6 +1,5 @@
 use iced::{
     Color, Element, Font, Pixels,
-    advanced::text::highlighter::PlainText,
     widget::{
         text,
         text_editor::{Action, Binding, Content, TextEditor},
@@ -9,8 +8,14 @@ use iced::{
 
 use crate::ui::style::inputs;
 
-mod centered;
-pub use centered::centered;
+mod editor;
+use editor::SelectableEditor;
+
+enum Placement {
+    FullWidth,
+    Centered,
+    FixedWidth(f32),
+}
 
 pub fn view<'a, Message: Clone + 'a>(
     content: &'a Content,
@@ -19,7 +24,17 @@ pub fn view<'a, Message: Clone + 'a>(
     color: Color,
     on_action: impl Fn(Action) -> Message + 'a,
 ) -> Element<'a, Message> {
-    editor(content, font, size, color, on_action).into()
+    editor(content, font, size, color, Placement::FullWidth, on_action)
+}
+
+pub fn centered<'a, Message: Clone + 'a>(
+    content: &'a Content,
+    font: Font,
+    size: u32,
+    color: Color,
+    on_action: impl Fn(Action) -> Message + 'a,
+) -> Element<'a, Message> {
+    editor(content, font, size, color, Placement::Centered, on_action)
 }
 
 pub fn perform(content: &mut Content, action: Action) -> Option<String> {
@@ -77,9 +92,14 @@ impl Label {
         color: Color,
         on_action: impl Fn(Action) -> Message + 'a,
     ) -> Element<'a, Message> {
-        editor(&self.content, Font::DEFAULT, self.size, color, on_action)
-            .width(self.width)
-            .into()
+        editor(
+            &self.content,
+            Font::DEFAULT,
+            self.size,
+            color,
+            Placement::FixedWidth(self.width),
+            on_action,
+        )
     }
 }
 
@@ -88,9 +108,10 @@ fn editor<'a, Message: Clone + 'a>(
     font: Font,
     size: u32,
     color: Color,
+    placement: Placement,
     on_action: impl Fn(Action) -> Message + 'a,
-) -> TextEditor<'a, PlainText, Message> {
-    TextEditor::new(content)
+) -> Element<'a, Message> {
+    let editor = TextEditor::new(content)
         .font(font)
         .size(size)
         .padding(0)
@@ -108,5 +129,15 @@ fn editor<'a, Message: Clone + 'a>(
                         | Binding::Unfocus
                 )
             })
-        })
+        });
+    Element::new(SelectableEditor {
+        editor: match placement {
+            Placement::FixedWidth(width) => editor.width(width),
+            _ => editor,
+        },
+        content,
+        size: Pixels(size as f32),
+        font,
+        centered: matches!(placement, Placement::Centered),
+    })
 }
