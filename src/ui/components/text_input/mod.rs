@@ -29,6 +29,7 @@ struct State {
     history: History,
     scroll: scroll::Scroll,
     window_focused: bool,
+    modifiers: keyboard::Modifiers,
 }
 
 pub struct TextInput<'a, Message> {
@@ -144,6 +145,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
             history: History::new(self.value.clone()),
             scroll: scroll::Scroll::default(),
             window_focused: true,
+            modifiers: keyboard::Modifiers::NONE,
         })
     }
 
@@ -153,10 +155,11 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
 
     fn diff(&self, tree: &mut Tree) {
         tree.children[0].diff(&self.inner as &dyn Widget<_, _, _>);
-        let history = &mut tree.state.downcast_mut::<State>().history;
-        if history.value != self.value {
+        let state = tree.state.downcast_mut::<State>();
+        if state.history.value != self.value {
             // A form reset or automatic value change starts a new editing history.
-            *history = History::new(self.value.clone());
+            state.history = History::new(self.value.clone());
+            state.scroll.follow_caret();
         }
     }
 
@@ -205,17 +208,57 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
     ) {
         let state = tree.state.downcast_mut::<State>();
         match event {
+            Event::Window(iced::window::Event::RedrawRequested(now)) => {
+                if state.scroll.advance(*now) {
+                    shell.request_redraw();
+                }
+            }
             Event::Window(iced::window::Event::Focused) => state.window_focused = true,
-            Event::Window(iced::window::Event::Unfocused) => state.window_focused = false,
+            Event::Window(iced::window::Event::Unfocused) => {
+                state.window_focused = false;
+                state.modifiers = keyboard::Modifiers::NONE;
+            }
+            Event::Keyboard(
+                keyboard::Event::ModifiersChanged(modifiers)
+                | keyboard::Event::KeyPressed { modifiers, .. }
+                | keyboard::Event::KeyReleased { modifiers, .. },
+            ) => state.modifiers = *modifiers,
             _ => {}
         }
         let State {
-            history, scroll, ..
+            history,
+            scroll,
+            modifiers,
+            ..
         } = state;
         let inner = &mut tree.children[0];
         let state = inner.state.downcast_mut::<InputState>();
+        use keyboard::key::Named::{ArrowLeft, ArrowRight, End, Home};
+        if state.is_focused()
+            && scroll.is_manual()
+            && matches!(
+                event,
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(ArrowLeft | ArrowRight | Home | End),
+                    ..
+                })
+            )
+        {
+            scroll.follow_caret();
+            shell.request_redraw();
+        }
         let visible_text = layout.child(0).bounds();
         let content = scroll.content_layout(layout, state);
+        if let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event
+            && modifiers.shift()
+            && cursor.is_over(layout.bounds())
+            && cursor.is_over(*viewport)
+            && scroll.wheel(*delta, visible_text.width, state)
+        {
+            shell.capture_event();
+            shell.request_redraw();
+            return;
+        }
         let layout = content.as_ref().map(Layout::new).unwrap_or(layout);
         let mut commit = None;
         let mut restored_cursor = None;
@@ -337,6 +380,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
             InputMessage::Changed(value) => {
                 let mut state = state.borrow_mut();
                 state.history.record(&value, cursor_before);
+                state.scroll.follow_caret();
                 state.scroll.measure(
                     &value,
                     self.secure,
@@ -383,14 +427,16 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
         let input = inner.state.downcast_ref::<InputState>();
         let bounds = layout.child(0).bounds();
         if state.window_focused
-            && input.is_focused()
+            && (input.is_focused() || state.scroll.is_manual())
             && let Some(content) = state.scroll.content_layout(layout, input)
             && let Some(clip) = viewport.intersection(&bounds)
         {
             // Repaint the text area at the stored offset, leaving the frame and icon in place.
             renderer.with_layer(clip, |renderer| {
                 let content = Layout::new(&content);
-                if let Some(selection) = state.scroll.selection(input) {
+                if input.is_focused()
+                    && let Some(selection) = state.scroll.selection(input)
+                {
                     // Iced clips native selections to the (wider) content node.
                     // Constrain the selection and text to the actual viewport.
                     let status = if self.on_input.is_some() {

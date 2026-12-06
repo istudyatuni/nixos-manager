@@ -1,14 +1,16 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use iced::{
-    Font, Point, Rectangle, Renderer, Size,
+    Animation, Font, Point, Rectangle, Renderer, Size,
     advanced::{
-        Layout, layout,
+        Layout, layout, mouse,
         renderer::{self, Renderer as _},
         text::{self, Paragraph as _, Renderer as _, paragraph::Plain},
     },
     alignment,
-    widget::text_input::{Value, cursor},
+    animation::Easing,
+    time::Instant,
+    widget::text_input::{Cursor, Value, cursor},
 };
 
 use super::{InputState, Paragraph, TEXT_SIZE};
@@ -18,9 +20,21 @@ pub(super) struct Scroll {
     paragraph: Plain<Paragraph>,
     value: Option<Value>,
     offset: Cell<f32>,
+    wheel_animation: RefCell<Option<Animation<f32>>>,
+    // Keep a wheel-selected viewport until focus, the caret, or the text changes.
+    manual_at: Cell<Option<(bool, Cursor)>>,
 }
 
 impl Scroll {
+    pub fn is_manual(&self) -> bool {
+        self.manual_at.get().is_some()
+    }
+
+    pub fn follow_caret(&self) {
+        self.manual_at.set(None);
+        self.wheel_animation.take();
+    }
+
     pub fn measure(&mut self, value: &str, secure: bool, font: Font, height: f32) {
         let masked = secure.then(|| Value::new(value).secure().to_string());
         let content = masked.as_deref().unwrap_or(value);
@@ -36,6 +50,64 @@ impl Scroll {
             wrapping: text::Wrapping::default(),
         }) {
             self.value = Some(Value::new(content));
+            self.follow_caret();
+        }
+    }
+
+    fn max_offset(&self, visible_width: f32) -> f32 {
+        (self.paragraph.min_width() - (visible_width - 1.0).max(0.0)).max(0.0)
+    }
+
+    pub fn wheel(
+        &mut self,
+        delta: mouse::ScrollDelta,
+        visible_width: f32,
+        state: &InputState,
+    ) -> bool {
+        let (x, y, unit) = match delta {
+            mouse::ScrollDelta::Lines { x, y } => (x, y, 60.0),
+            mouse::ScrollDelta::Pixels { x, y } => (x, y, 1.0),
+        };
+        // Some backends already report shifted wheel movement on the horizontal axis.
+        let distance = if y == 0.0 { x } else { y } * unit;
+        if self.paragraph.min_width() <= visible_width || distance == 0.0 {
+            return false;
+        }
+        let limit = self.max_offset(visible_width);
+        let animation = self.wheel_animation.get_mut();
+        match delta {
+            mouse::ScrollDelta::Lines { .. } => {
+                let motion = animation.get_or_insert_with(|| {
+                    Animation::new(self.offset.get())
+                        .very_quick()
+                        .easing(Easing::EaseOutQuad)
+                });
+                let target = (motion.value().min(limit) - distance).clamp(0.0, limit);
+                motion.go_mut(target, Instant::now());
+            }
+            mouse::ScrollDelta::Pixels { .. } => {
+                *animation = None;
+                self.offset
+                    .set((self.offset.get() - distance).clamp(0.0, limit));
+            }
+        }
+        self.manual_at
+            .set(Some((state.is_focused(), state.cursor())));
+        true
+    }
+
+    pub fn advance(&mut self, now: Instant) -> bool {
+        let animation = self.wheel_animation.get_mut();
+        let Some(motion) = animation else {
+            return false;
+        };
+        if motion.is_animating(now) {
+            self.offset.set(motion.interpolate_with(|x| x, now));
+            true
+        } else {
+            self.offset.set(motion.value());
+            *animation = None;
+            false
         }
     }
 
@@ -48,9 +120,16 @@ impl Scroll {
         let width = text_width + 5.0;
         if width <= bounds.width || self.paragraph.content().is_empty() {
             self.offset.set(0.0);
+            self.follow_caret();
             return None;
         }
-        let offset = if state.is_focused() {
+        let manual = self.manual_at.get() == Some((state.is_focused(), state.cursor()));
+        if !manual && self.is_manual() {
+            self.follow_caret();
+        }
+        let offset = if manual {
+            self.offset.get().min(self.max_offset(bounds.width))
+        } else if state.is_focused() {
             let value = self.value.as_ref()?;
             let index = match state.cursor().state(value) {
                 cursor::State::Index(index) => index,
@@ -66,7 +145,7 @@ impl Scroll {
             self.offset
                 .get()
                 .clamp((caret - visible).max(0.0), caret.max(0.0))
-                .min((text_width - visible).max(0.0))
+                .min(self.max_offset(bounds.width))
         } else {
             0.0
         };

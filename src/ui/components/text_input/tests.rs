@@ -10,6 +10,107 @@ use iced::{
 use super::{input_state, text_input};
 
 #[tokio::test]
+async fn shift_wheel_scrolls_overflow_under_the_pointer_without_moving_the_caret() {
+    use iced::advanced::text::Renderer as _;
+    use iced::time::{Duration, Instant};
+    use mouse::ScrollDelta::{Lines, Pixels};
+
+    let renderer =
+        <Renderer as Headless>::new(Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"))
+            .await
+            .expect("software renderer");
+    let viewport = Rectangle::with_size(Size::new(160.0, 60.0));
+    for (length, focused) in [(1, false), (100, false), (100, true)] {
+        let value = Renderer::CHECKMARK_ICON.to_string().repeat(length);
+        let mut view: Element<'_, String> = text_input("", &value)
+            .font(Renderer::ICON_FONT)
+            .on_input_maybe(Some(|text| text))
+            .into();
+        let widget = view.as_widget_mut();
+        let mut tree = Tree::new(&*widget);
+        if focused {
+            input_state(&mut tree).focus();
+            input_state(&mut tree).select_range(2, 0);
+        }
+        let caret = input_state(&mut tree).cursor();
+        let node = widget.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, viewport.size()),
+        );
+        let layout = Layout::new(&node);
+        let inside = mouse::Cursor::Available(layout.bounds().center());
+        let outside = mouse::Cursor::Available(iced::Point::new(10.0, viewport.height - 1.0));
+        let mut send = |event, pointer| {
+            let mut messages = Vec::new();
+            let mut shell = Shell::new(&mut messages);
+            widget.update(
+                &mut tree,
+                &event,
+                layout,
+                pointer,
+                &renderer,
+                &mut clipboard::Null,
+                &mut shell,
+                &viewport,
+            );
+            let status = shell.event_status();
+            assert!(messages.is_empty());
+            let input = tree.children[0].state.downcast_ref::<super::InputState>();
+            assert_eq!(input.cursor(), caret);
+            assert_eq!(input.is_focused(), focused);
+            let scroll = &tree.state.downcast_ref::<super::State>().scroll;
+            let offset = scroll.content_layout(layout, input).map_or(0.0, |content| {
+                layout.child(0).bounds().x - Layout::new(&content).child(0).bounds().x
+            });
+            (status, offset)
+        };
+        let wheel = |delta| Event::Mouse(mouse::Event::WheelScrolled { delta });
+        let down = wheel(Lines { x: 0.0, y: -1.0 });
+        let shift = |modifiers| Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers));
+        use event::Status::{Captured, Ignored};
+        assert_eq!(send(down.clone(), inside), (Ignored, 0.0));
+        send(shift(Modifiers::SHIFT), inside);
+        assert_eq!(send(down.clone(), outside), (Ignored, 0.0));
+        if length == 1 {
+            assert_eq!(send(down, inside), (Ignored, 0.0));
+            continue;
+        }
+        let frame = |at| Event::Window(iced::window::Event::RedrawRequested(at));
+        let mut at = Instant::now();
+        assert_eq!(send(down.clone(), inside), (Captured, 0.0));
+        assert_eq!(send(down.clone(), inside), (Captured, 0.0));
+        // Step through frame timestamps without waiting for a real display.
+        let last = Instant::now() + Duration::from_secs(1);
+        let mut intermediate = false;
+        while at < last {
+            let (_, offset) = send(frame(at), inside);
+            if offset == 120.0 {
+                break;
+            }
+            intermediate |= offset > 0.0;
+            at += Duration::from_millis(16);
+        }
+        assert!(intermediate && at < last);
+        assert_eq!(
+            send(wheel(Pixels { x: 15.0, y: 0.0 }), inside),
+            (Captured, 105.0)
+        );
+        assert_eq!(
+            send(wheel(Lines { x: 0.0, y: 2.0 }), inside),
+            (Captured, 105.0)
+        );
+        assert_eq!(send(frame(last), inside).1, 0.0);
+        let (status, limit) = send(wheel(Pixels { x: 0.0, y: -1e6 }), inside);
+        assert_eq!(status, Captured);
+        assert!((60.0..1e6).contains(&limit));
+        assert_eq!(send(down.clone(), inside), (Captured, limit));
+        send(shift(Modifiers::NONE), inside);
+        assert_eq!(send(down, inside), (Ignored, limit));
+    }
+}
+
+#[tokio::test]
 async fn a_newly_focused_input_pastes_while_control_is_already_held() {
     struct Clipboard;
     impl clipboard::Clipboard for Clipboard {
