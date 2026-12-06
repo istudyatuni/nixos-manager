@@ -60,7 +60,7 @@ pub enum SearchAction {
 pub enum DownloadStatus {
     Idle,
     Running,
-    Finished(Result<(), git::Error>),
+    Finished(Result<git::DownloadChange, git::Error>),
 }
 
 impl DownloadStatus {
@@ -392,7 +392,12 @@ fn download_status_parts(download: &DownloadStatus) -> Option<(&'static str, Col
     let (key, color, detail) = match download {
         DownloadStatus::Idle => return None,
         DownloadStatus::Running => ("overview-download-running", colors::INFO, None),
-        DownloadStatus::Finished(Ok(())) => ("overview-download-success", colors::SUCCESS, None),
+        DownloadStatus::Finished(Ok(git::DownloadChange::Updated)) => {
+            ("overview-download-success", colors::SUCCESS, None)
+        }
+        DownloadStatus::Finished(Ok(git::DownloadChange::Unchanged)) => {
+            ("overview-download-unchanged", colors::TEXT, None)
+        }
         DownloadStatus::Finished(Err(error)) => {
             let (key, detail) = match error {
                 git::Error::Unavailable => ("overview-git-unavailable", None),

@@ -37,13 +37,14 @@ impl App {
 
     pub(super) fn download_finished(
         &mut self,
-        result: Result<git::WorkingCopy, git::Error>,
+        result: Result<(git::WorkingCopy, git::DownloadChange), git::Error>,
     ) -> Task<Message> {
         let result = result
-            .map(|status| {
+            .map(|(status, change)| {
                 self.steps = rebuild::Steps::default();
                 self.working_copy = status;
                 self.overview.set_journal_expanded(false);
+                change
             })
             .inspect_err(|error| {
                 if matches!(error, git::Error::LocalChanges) {

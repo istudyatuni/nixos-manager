@@ -97,7 +97,7 @@ pub enum Message {
     CacheConnected(Result<attic::Metadata, attic::Failure>),
     CacheForgotten(bool),
     CacheGuideOpened(bool),
-    Downloaded(Result<git::WorkingCopy, git::Error>),
+    Downloaded(Result<(git::WorkingCopy, git::DownloadChange), git::Error>),
     CommandLogs(Vec<LogLine>),
     Rebuild(rebuild::Event),
     RepositoryInspected(u64, git::WorkingCopy),

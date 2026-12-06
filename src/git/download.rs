@@ -15,24 +15,35 @@ use super::{
     },
 };
 
-pub async fn download(runner: &CommandRunner, config: &Config) -> Result<WorkingCopy, Error> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadChange {
+    Updated,
+    Unchanged,
+}
+
+pub async fn download(
+    runner: &CommandRunner,
+    config: &Config,
+) -> Result<(WorkingCopy, DownloadChange), Error> {
     let tracking_ref = tracking_ref(&config.branch);
 
-    let head = match fs::symlink_metadata(&config.path).await {
-        Ok(_) => synchronize(runner, config, &tracking_ref).await,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            clone(runner, config, &tracking_ref).await
-        }
-        Err(_) => Err(Error::Path),
-    }?;
+    let (head, change) = match fs::symlink_metadata(&config.path).await {
+        Ok(_) => synchronize(runner, config, &tracking_ref).await?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (
+            clone(runner, config, &tracking_ref).await?,
+            DownloadChange::Updated,
+        ),
+        Err(_) => return Err(Error::Path),
+    };
     let commit = commit_id(&head);
-    Ok(WorkingCopy {
+    let working_copy = WorkingCopy {
         branch: Some(config.branch.clone()),
         commit: Some(commit.clone()),
         selected_commit: Some(commit),
         has_local_changes: false,
         matches_revision: true,
-    })
+    };
+    Ok((working_copy, change))
 }
 
 async fn clone(
@@ -108,7 +119,7 @@ async fn synchronize(
     runner: &CommandRunner,
     config: &Config,
     tracking_ref: &str,
-) -> Result<Vec<u8>, Error> {
+) -> Result<(Vec<u8>, DownloadChange), Error> {
     let remote = check_worktree(runner, &config.path, &config.repository).await?;
     require_clean(runner, &config.path).await?;
 
@@ -132,8 +143,29 @@ async fn synchronize(
     )
     .await?;
 
+    synchronize_checkout(runner, config, tracking_ref).await
+}
+
+async fn synchronize_checkout(
+    runner: &CommandRunner,
+    config: &Config,
+    tracking_ref: &str,
+) -> Result<(Vec<u8>, DownloadChange), Error> {
     require_clean(runner, &config.path).await?;
-    checkout(runner, &config.path, config, tracking_ref).await
+    let previous_head = if current_branch(runner, &config.path).await.ok().as_deref()
+        == Some(config.branch.as_bytes())
+    {
+        revision(runner, &config.path, "HEAD").await.ok()
+    } else {
+        None
+    };
+    let head = checkout(runner, &config.path, config, tracking_ref).await?;
+    let change = if previous_head.as_ref() == Some(&head) {
+        DownloadChange::Unchanged
+    } else {
+        DownloadChange::Updated
+    };
+    Ok((head, change))
 }
 
 async fn checkout(
@@ -165,4 +197,55 @@ async fn checkout(
         return Err(Error::Revision);
     }
     Ok(expected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unchanged_requires_the_same_checked_out_branch_and_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = Config {
+            path: directory.path().into(),
+            branch: "main".into(),
+            ..Config::default()
+        };
+        let runner = CommandRunner::new(tokio::sync::mpsc::channel(1).0);
+        let git = async |args: &[&str]| {
+            run(
+                &runner,
+                command()
+                    .current_dir(&config.path)
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+                    .args(args),
+                Error::Inspect,
+            )
+            .await
+            .unwrap();
+        };
+        let tracking = tracking_ref(&config.branch);
+        git(&["init", "-b", "main"]).await;
+        git(&["commit", "--allow-empty", "-m", "first"]).await;
+        git(&["checkout", "-b", "other"]).await;
+        git(&["commit", "--allow-empty", "-m", "second"]).await;
+        git(&["update-ref", &tracking, "HEAD"]).await;
+
+        let sync = async || {
+            synchronize_checkout(&runner, &config, &tracking)
+                .await
+                .unwrap()
+                .1
+        };
+        // Switching branches at the same commit is still an update.
+        assert_eq!(sync().await, DownloadChange::Updated);
+        assert_eq!(sync().await, DownloadChange::Unchanged);
+        git(&["update-ref", &tracking, "HEAD^"]).await;
+        assert_eq!(sync().await, DownloadChange::Updated);
+        git(&["checkout", "--detach"]).await;
+        assert_eq!(sync().await, DownloadChange::Updated);
+        assert_eq!(sync().await, DownloadChange::Unchanged);
+    }
 }

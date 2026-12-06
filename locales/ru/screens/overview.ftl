@@ -19,6 +19,7 @@ overview-download = Скачать изменения
 overview-git-unavailable = Git недоступен. Чтобы загружать изменения, установите Git или добавьте его в PATH.
 overview-download-running = Загрузка изменений…
 overview-download-success = Локальная ветка синхронизирована.
+overview-download-unchanged = Изменений нет. Локальная ветка уже актуальна.
 overview-download-path = Не удалось открыть или создать репозиторий по указанному пути.
 overview-download-not-repository = Указанный путь уже существует и должен вести к корню рабочей копии Git.
 overview-download-origin = Адрес Git-репозитория не совпадает со ссылкой на GitHub в настройках.

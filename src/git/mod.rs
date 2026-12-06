@@ -9,7 +9,7 @@ pub use branches::{
     remote_head, remove_branches,
 };
 pub use command::available;
-pub use download::download;
+pub use download::{DownloadChange, download};
 pub use remote::{CREDENTIAL_HELPER_FLAG, write_credential};
 pub use worktree::{WorkingCopy, check_worktree, inspect};
 

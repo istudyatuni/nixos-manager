@@ -19,6 +19,7 @@ overview-download = Download changes
 overview-git-unavailable = Git is unavailable. Install it or add it to PATH to download changes.
 overview-download-running = Downloading changes…
 overview-download-success = The local branch is up to date.
+overview-download-unchanged = No changes. The local branch is already up to date.
 overview-download-path = Could not access or create the repository at the configured path.
 overview-download-not-repository = The configured path already exists and must point to the root of a Git working copy.
 overview-download-origin = The Git remote does not match the GitHub repository in Settings.

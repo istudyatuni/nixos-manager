@@ -30,7 +30,8 @@ fn journal_collapses_only_after_successful_downloads_and_rebuilds() {
     assert!(!app.overview.journal_expanded);
 
     for result in [
-        Ok(git::WorkingCopy::default()),
+        Ok((git::WorkingCopy::default(), git::DownloadChange::Updated)),
+        Ok((git::WorkingCopy::default(), git::DownloadChange::Unchanged)),
         Err(git::Error::LocalChanges),
     ] {
         let success = result.is_ok();
@@ -149,6 +150,7 @@ async fn successful_rebuild_replaces_the_branch_status_until_the_next_download()
     let renderer = headless().await;
     let size = Size::new(800.0, 600.0);
     let synced = app.i18n.text("overview-download-success");
+    let unchanged = app.i18n.text("overview-download-unchanged");
     let journal = app.i18n.text("overview-journal-title");
 
     for (boot, activate, key) in [
@@ -157,13 +159,24 @@ async fn successful_rebuild_replaces_the_branch_status_until_the_next_download()
         (true, false, "overview-rebuild-boot-success"),
         (true, true, "overview-rebuild-switch-success"),
     ] {
-        let _ = app.update(Message::Downloaded(Ok(git::WorkingCopy::default())));
-        assert!(layout(&mut app.view(), &renderer, size).2.contains(&synced));
+        for (change, visible, replaced) in [
+            (git::DownloadChange::Updated, &synced, &unchanged),
+            (git::DownloadChange::Unchanged, &unchanged, &synced),
+        ] {
+            let _ = app.update(Message::Downloaded(Ok((
+                git::WorkingCopy::default(),
+                change,
+            ))));
+            let labels = layout(&mut app.view(), &renderer, size).2;
+            assert!(labels.contains(visible));
+            assert!(!labels.contains(replaced));
+        }
         app.rebuild = Some(rebuild::Run::new(rebuild::Steps { boot, activate }, false));
         let _ = app.update(Message::Rebuild(rebuild::Event::Finished(Ok(()))));
 
         let success = app.i18n.text(key);
         let labels = layout(&mut app.view(), &renderer, size).2;
+        assert!(!labels.contains(&unchanged));
         assert!(!labels.contains(&synced));
         assert!(labels.bounds(&success).y < labels.bounds(&journal).y);
         assert_eq!(
