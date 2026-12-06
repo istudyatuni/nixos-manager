@@ -8,7 +8,7 @@ use iced::{
 };
 
 use crate::{
-    attic::{self, FailureKind, Metadata, Stage, TokenError, ValidationError},
+    attic::{self, FailureKind, Metadata, Stage, Token, TokenError, ValidationError},
     i18n::I18n,
     ui::{
         components::{icon, icon_button, text_input::text_input},
@@ -43,6 +43,10 @@ impl State {
         saved: &'a Result<Option<Metadata>, attic::LoadError>,
     ) -> Element<'a, Message> {
         let metadata = saved.as_ref().ok().and_then(Option::as_ref);
+        let token = self
+            .token_info
+            .as_ref()
+            .and_then(|result| result.as_ref().ok());
         let header = row![
             text(i18n.text("app-open-cache-settings")).size(22),
             space().width(Fill),
@@ -56,7 +60,7 @@ impl State {
             body = body.push(note(i18n, "cache-settings-load-error", colors::WARNING));
         }
         let can_connect = if self.cli_available {
-            let (form, can_connect) = self.form(i18n, metadata);
+            let (form, can_connect) = self.form(i18n, metadata, token);
             body = body.push(form);
             Some(can_connect)
         } else {
@@ -71,9 +75,12 @@ impl State {
             }
             None
         };
-        if let Some(metadata) = metadata {
+        let expiration = token
+            .map(|token| token.expiration)
+            .or_else(|| metadata.map(|metadata| metadata.cache_expiration));
+        if let Some(expiration) = expiration {
             let mut args = FluentArgs::new();
-            args.set("timestamp", metadata.cache_expiration.timestamp());
+            args.set("timestamp", expiration.timestamp());
             body = body.push(text(i18n.with_args("cache-settings-expiration", &args)).size(14));
         }
         if let Some(can_connect) = can_connect {
@@ -184,14 +191,15 @@ impl State {
         .spacing(spacing::MD)
     }
 
-    fn form<'a>(&'a self, i18n: &I18n, saved: Option<&Metadata>) -> (Column<'a, Message>, bool) {
+    fn form<'a>(
+        &'a self,
+        i18n: &I18n,
+        saved: Option<&Metadata>,
+        token: Option<&'a Token>,
+    ) -> (Column<'a, Message>, bool) {
         let editing = !self.busy();
         let valid_url = attic::server_url(&self.url);
         let valid_name = attic::valid_name(self.server_name.trim());
-        let token = self
-            .token_info
-            .as_ref()
-            .and_then(|result| result.as_ref().ok());
         let caches = token.map_or(&[][..], |token| token.cache_names.as_slice());
         let selected = self
             .cache_name

@@ -69,6 +69,59 @@ async fn cache_settings_show_the_expiration_and_actions_in_order() {
 }
 
 #[tokio::test]
+async fn cache_settings_preview_the_expiration_of_a_valid_token() {
+    use attic::tests::{NOW, jwt};
+    use cache_settings::Message::TokenChanged;
+
+    let now = attic::now().timestamp();
+    let valid_since = now.max(NOW);
+    let saved_expiration = chrono::DateTime::from_timestamp(valid_since + 86_400, 0).unwrap();
+    let new_expiration = chrono::DateTime::from_timestamp(valid_since + 172_800, 0).unwrap();
+    let metadata = attic::Metadata {
+        cache_name: "main".into(),
+        cache_expiration: saved_expiration,
+        server_url: "https://cache.example.org/".into(),
+        server_name: "private".into(),
+    };
+    let caches = serde_json::json!({ "main": { "r": 1 } });
+    let valid_token = jwt(new_expiration.timestamp(), caches.clone());
+    let expired_token = jwt(now - 3_600, caches);
+    let renderer = headless().await;
+    let size = Size::new(800.0, 1000.0);
+
+    for saved in [None, Some(metadata.clone())] {
+        let mut app = boot_with_cache(Ok(saved.clone()));
+        app.screen =
+            Screen::CacheSettings(Box::new(cache_settings::State::new(saved.as_ref(), true)));
+        let fallback = saved.as_ref().map(|metadata| metadata.cache_expiration);
+        for (input, expiration) in [
+            (String::new(), fallback),
+            (expired_token.clone(), fallback),
+            (valid_token.clone(), Some(new_expiration)),
+            (format!("{valid_token}."), fallback),
+            (valid_token.clone(), Some(new_expiration)),
+            (String::new(), fallback),
+        ] {
+            let _ = app.update(Message::CacheSettings(TokenChanged(input)));
+            let labels = layout(&mut app.view(), &renderer, size).2;
+            let expiration_label = labels
+                .text
+                .iter()
+                .find(|(label, _)| label.starts_with("Token expires at "));
+            if let Some(expiration) = expiration {
+                let expected = expiration
+                    .with_timezone(&chrono::Local)
+                    .format("%-m/%-d/%Y, %-I:%M:%S %p")
+                    .to_string();
+                assert!(expiration_label.unwrap().0.contains(&expected));
+            } else {
+                assert!(expiration_label.is_none());
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn cache_connection_button_explains_when_an_edited_form_needs_a_token() {
     use cache_settings::Message as CacheMessage;
 
