@@ -19,6 +19,24 @@ use crate::{
 use super::support::{boot_with_cache, headless, layout};
 
 #[test]
+fn rebuild_steps_start_unchecked_and_keep_the_user_selection_after_download() {
+    let mut app = boot_with_cache(Ok(None));
+    assert!(!app.steps.boot && !app.steps.activate);
+
+    for (boot, activate) in [(true, false), (false, true), (true, true), (false, false)] {
+        let _ = app.update(Message::Overview(overview::Message::SetBoot(boot)));
+        let _ = app.update(Message::Overview(overview::Message::SetActivate(activate)));
+        for change in [git::DownloadChange::Updated, git::DownloadChange::Unchanged] {
+            let _ = app.update(Message::Downloaded(Ok((
+                git::WorkingCopy::default(),
+                change,
+            ))));
+            assert_eq!((app.steps.boot, app.steps.activate), (boot, activate));
+        }
+    }
+}
+
+#[test]
 fn journal_collapses_only_after_successful_downloads_and_rebuilds() {
     let mut app = boot_with_cache(Ok(None));
     let config = Config {
@@ -302,7 +320,7 @@ async fn clicking_the_checkmark_toggles_the_checkbox() {
     );
     assert!(matches!(
         messages.as_slice(),
-        [Message::Overview(overview::Message::SetActivate(false))]
+        [Message::Overview(overview::Message::SetActivate(true))]
     ));
 }
 

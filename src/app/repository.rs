@@ -41,7 +41,6 @@ impl App {
     ) -> Task<Message> {
         let result = result
             .map(|(status, change)| {
-                self.steps = rebuild::Steps::default();
                 self.working_copy = status;
                 self.overview.set_journal_expanded(false);
                 change

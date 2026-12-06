@@ -28,16 +28,10 @@ pub mod history;
 
 pub use history::Build;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Steps {
     pub boot: bool,
     pub activate: bool,
-}
-
-impl Default for Steps {
-    fn default() -> Self {
-        Self::ACTIVATE
-    }
 }
 
 impl Steps {
