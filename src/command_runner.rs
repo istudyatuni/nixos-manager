@@ -273,13 +273,37 @@ impl CommandRunner {
         &self,
         process: RunningCommand,
         interrupt: &mut mpsc::Receiver<()>,
-        mut interrupt_failed: impl FnMut() -> F + Send,
+        interrupt_failed: impl FnMut() -> F + Send,
         on_line: impl FnMut(&[u8]) + Send,
     ) -> Result<ExitStatus, RunError> {
+        self.finish_reading(
+            process,
+            interrupt,
+            interrupt_failed,
+            |mut output| async move {
+                self.read_output(&mut output, None, None, on_line)
+                    .await
+                    .map(|_| ())
+            },
+        )
+        .await
+    }
+
+    pub async fn finish_reading<F, R>(
+        &self,
+        process: RunningCommand,
+        interrupt: &mut mpsc::Receiver<()>,
+        mut interrupt_failed: impl FnMut() -> F + Send,
+        read: impl FnOnce(BufReader<pipe::Receiver>) -> R + Send,
+    ) -> Result<ExitStatus, RunError>
+    where
+        F: Future<Output = ()> + Send,
+        R: Future<Output = io::Result<()>> + Send,
+    {
         let RunningCommand {
             mut terminal,
             mut child,
-            mut output,
+            output,
             interrupted,
         } = process;
         drop(child.stdin.take());
@@ -298,7 +322,7 @@ impl CommandRunner {
             }
         };
         let read = async {
-            if let Err(error) = self.read_output(&mut output, None, None, on_line).await {
+            if let Err(error) = read(output).await {
                 self.log(self.redact(&error.to_string())).await;
             }
         };
@@ -367,7 +391,7 @@ impl CommandRunner {
         Ok(false)
     }
 
-    async fn log_output_line(&self, bytes: &[u8]) {
+    pub(crate) async fn log_output_line(&self, bytes: &[u8]) {
         let mut line = self.redact(&String::from_utf8_lossy(bytes));
         if let Some(redact) = self.output_redactor {
             redact(&mut line);

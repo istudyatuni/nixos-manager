@@ -86,6 +86,7 @@ impl App {
                     self.refresh_repository_status();
                 }
                 rebuild::Event::Started(step) => run.step = step,
+                rebuild::Event::DownloadProgress(progress) => run.download = progress,
                 rebuild::Event::Built(build) => self.built = Some(build),
                 rebuild::Event::InterruptFailed => {
                     run.interrupting = false;

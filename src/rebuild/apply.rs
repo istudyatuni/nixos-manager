@@ -62,7 +62,7 @@ pub(super) async fn authorize<F: Future<Output = ()> + Send>(
     runner: &CommandRunner,
     mode: Mode,
     interrupt: &mut mpsc::Receiver<()>,
-    emit: &mut (impl FnMut(Event) -> F + Send),
+    emit: &(impl Fn(Event) -> F + Sync),
 ) -> Result<RunningCommand, Error> {
     emit(Event::Started(Step::Authorize)).await;
     let mut command = helper_command(mode.argument())?;
@@ -95,7 +95,7 @@ pub(super) async fn apply<F: Future<Output = ()> + Send>(
     mode: Mode,
     path: &Path,
     interrupt: &mut mpsc::Receiver<()>,
-    emit: &mut (impl FnMut(Event) -> F + Send),
+    emit: &(impl Fn(Event) -> F + Sync),
     on_registered: impl FnOnce() -> Result<(), Error> + Send,
 ) -> Result<(), Error> {
     let transfer = async {

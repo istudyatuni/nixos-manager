@@ -34,6 +34,14 @@ overview-rebuild-requires-revision = Download the selected branch before updatin
 overview-rebuild-step-inspect = Checking the repository
 overview-rebuild-step-authorize = Requesting permission to apply the configuration
 overview-rebuild-step-build = Building the configuration
+overview-rebuild-download = { $status } ↓ { $done } { overview-rebuild-download-unit }
+overview-rebuild-download-total = { $status } ↓ { $done } / { $total } { overview-rebuild-download-unit }
+overview-rebuild-download-unit = { $unit ->
+    [bytes] B
+    [kib] KiB
+    [mib] MiB
+   *[gib] GiB
+    }
 overview-rebuild-step-register = Registering the system generation
 overview-rebuild-step-boot = Updating the bootloader
 overview-rebuild-step-activate = Activating the configuration

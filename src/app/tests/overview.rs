@@ -153,6 +153,31 @@ async fn configuration_build_notice_is_visible_over_settings_only_during_build()
             assert!(label.contains(build) && label.ends_with('…'));
             assert!(bounds.x + bounds.width > size.width - 32.0);
             assert!(bounds.y + bounds.height > size.height - 32.0);
+
+            for (total, notice) in [
+                (None, "Сборка конфигурации… ↓ 30 МиБ"),
+                (Some(300 << 20), "Сборка конфигурации… ↓ 30 / 300 МиБ"),
+            ] {
+                let progress = rebuild::DownloadProgress {
+                    downloaded: 30 << 20,
+                    total,
+                };
+                let _ = app.update(Message::Rebuild(rebuild::Event::DownloadProgress(Some(
+                    progress,
+                ))));
+                let labels = layout(&mut app.view(), &renderer, size).2;
+                let (label, bounds) = labels.text.last().unwrap();
+                assert_eq!(label.replace(['\u{2068}', '\u{2069}'], ""), notice);
+                assert!(bounds.x + bounds.width > size.width - 32.0);
+                assert!(bounds.y + bounds.height > size.height - 32.0);
+            }
+            app.rebuild.as_mut().unwrap().interrupting = true;
+            let labels = layout(&mut app.view(), &renderer, size).2;
+            assert!(labels.text.last().unwrap().0.contains("Прерывание"));
+            app.rebuild.as_mut().unwrap().interrupting = false;
+            let _ = app.update(Message::Rebuild(rebuild::Event::DownloadProgress(None)));
+            let labels = layout(&mut app.view(), &renderer, size).2;
+            assert!(labels.text.last().unwrap().0.contains(build));
         }
     }
 }

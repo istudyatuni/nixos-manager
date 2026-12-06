@@ -25,8 +25,10 @@ const NIX_STORE: &str = "/run/current-system/sw/bin/nix-store";
 
 mod apply;
 pub mod history;
+mod progress;
 
 pub use history::Build;
+pub use progress::DownloadProgress;
 
 #[derive(Clone, Copy, Default)]
 pub struct Steps {
@@ -145,6 +147,7 @@ pub enum Event {
     Inspected(WorkingCopy),
     Started(Step),
     Built(Arc<Build>),
+    DownloadProgress(Option<DownloadProgress>),
     InterruptFailed,
     Finished(Result<(), Error>),
 }
@@ -155,6 +158,7 @@ pub struct Run {
     pub step: Step,
     pub outcome: Option<Result<(), Error>>,
     pub interrupting: bool,
+    pub download: Option<DownloadProgress>,
 }
 
 impl Run {
@@ -165,6 +169,7 @@ impl Run {
             step: Step::History,
             outcome: None,
             interrupting: false,
+            download: None,
         }
     }
 
@@ -205,7 +210,7 @@ pub async fn run<F: Future<Output = ()> + Send>(
     runner: &CommandRunner,
     request: Request,
     mut interrupt: mpsc::Receiver<()>,
-    mut emit: impl FnMut(Event) -> F + Send,
+    emit: impl Fn(Event) -> F + Sync + Send,
 ) -> Result<(), Error> {
     let mut session = loop {
         if interrupt.try_recv().is_ok() {
@@ -237,7 +242,7 @@ pub async fn run<F: Future<Output = ()> + Send>(
                 cached,
                 &mut session,
                 &mut interrupt,
-                &mut emit,
+                &emit,
             )
             .await
         }
@@ -259,7 +264,7 @@ pub async fn run<F: Future<Output = ()> + Send>(
                 Mode::Activate,
                 path,
                 &mut interrupt,
-                &mut emit,
+                &emit,
             )
             .await
         }
@@ -273,7 +278,7 @@ async fn rebuild<F: Future<Output = ()> + Send>(
     cached: Option<Arc<Build>>,
     session: &mut history::Session,
     interrupt: &mut mpsc::Receiver<()>,
-    emit: &mut (impl FnMut(Event) -> F + Send),
+    emit: &(impl Fn(Event) -> F + Sync),
 ) -> Result<(), Error> {
     emit(Event::Started(Step::Inspect)).await;
     let inspection = tokio::select! {
@@ -362,7 +367,7 @@ async fn build<F: Future<Output = ()> + Send>(
     selector: OsString,
     source: history::Source,
     interrupt: &mut mpsc::Receiver<()>,
-    emit: &mut (impl FnMut(Event) -> F + Send),
+    emit: &(impl Fn(Event) -> F + Sync),
 ) -> Result<Arc<Build>, Error> {
     emit(Event::Started(Step::Build)).await;
     let root = session.start_build(source).map_err(history_error)?;
@@ -373,13 +378,22 @@ async fn build<F: Future<Output = ()> + Send>(
             "nix-command flakes",
             "build",
             "-L",
+            "--log-format",
+            "internal-json",
             "--no-write-lock-file",
             "--out-link",
         ])
         .arg(&root)
-        .arg(selector);
+        .arg(selector)
+        .stdin(std::process::Stdio::null());
+    let process = runner.start_interruptible(command, interrupt).await?;
     let status = runner
-        .interruptible(command, interrupt, || emit(Event::InterruptFailed))
+        .finish_reading(
+            process,
+            interrupt,
+            || emit(Event::InterruptFailed),
+            |output| progress::read(output, runner, emit),
+        )
         .await?;
     check_status(status)?;
 
@@ -404,7 +418,7 @@ async fn apply_ready<F: Future<Output = ()> + Send>(
     mode: Mode,
     path: &Path,
     interrupt: &mut mpsc::Receiver<()>,
-    emit: &mut (impl FnMut(Event) -> F + Send),
+    emit: &(impl Fn(Event) -> F + Sync),
 ) -> Result<(), Error> {
     system_script(path).map_err(|_| Error::BuildResult)?;
     let current = history::current_system();

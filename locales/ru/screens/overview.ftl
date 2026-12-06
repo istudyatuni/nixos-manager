@@ -34,6 +34,14 @@ overview-rebuild-requires-revision = Перед обновлением сист�
 overview-rebuild-step-inspect = Проверка репозитория
 overview-rebuild-step-authorize = Запрос прав для применения конфигурации
 overview-rebuild-step-build = Сборка конфигурации
+overview-rebuild-download = { $status } ↓ { $done } { overview-rebuild-download-unit }
+overview-rebuild-download-total = { $status } ↓ { $done } / { $total } { overview-rebuild-download-unit }
+overview-rebuild-download-unit = { $unit ->
+    [bytes] Б
+    [kib] КиБ
+    [mib] МиБ
+   *[gib] ГиБ
+    }
 overview-rebuild-step-register = Регистрация системного поколения
 overview-rebuild-step-boot = Обновление загрузчика
 overview-rebuild-step-activate = Активация конфигурации

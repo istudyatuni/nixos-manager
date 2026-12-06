@@ -1,3 +1,4 @@
+use fluent_bundle::FluentArgs;
 use iced::{
     Element, Fill,
     widget::{column, container, text},
@@ -75,8 +76,34 @@ impl App {
             }));
         }
         let run = self.rebuild.as_ref()?;
-        (run.is_running() && matches!(run.step, rebuild::Step::Build))
-            .then(|| overview::rebuild_status(&self.i18n, run).0)
+        if !run.is_running() || !matches!(run.step, rebuild::Step::Build) {
+            return None;
+        }
+        let (status, _) = overview::rebuild_status(&self.i18n, run);
+        let Some(progress) = run.download.filter(|_| !run.interrupting) else {
+            return Some(status);
+        };
+        let (unit, divisor) = match progress.total.unwrap_or(progress.downloaded) {
+            0..1024 => ("bytes", 1),
+            1024..1_048_576 => ("kib", 1 << 10),
+            1_048_576..1_073_741_824 => ("mib", 1 << 20),
+            _ => ("gib", 1 << 30),
+        };
+        let amount = |bytes| {
+            self.i18n
+                .decimal((bytes as f64 * 10.0 / divisor as f64).round() / 10.0)
+        };
+        let mut args = FluentArgs::new();
+        args.set("status", status);
+        args.set("unit", unit);
+        args.set("done", amount(progress.downloaded));
+        let key = if let Some(total) = progress.total {
+            args.set("total", amount(total));
+            "overview-rebuild-download-total"
+        } else {
+            "overview-rebuild-download"
+        };
+        Some(self.i18n.with_args(key, &args))
     }
 
     fn overview_view(&self) -> Element<'_, Message> {
