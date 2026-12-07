@@ -148,8 +148,12 @@ impl State {
     fn refresh_token(&mut self, now: DateTime<Utc>) {
         let token = self.token.trim();
         self.token_info = (!token.is_empty()).then(|| Token::parse(token, now));
-        if let Some(Ok(token)) = &self.token_info
-            && let Some(name) = &self.cache_name
+        let Some(Ok(token)) = &self.token_info else {
+            return;
+        };
+        if let [name] = token.cache_names.as_slice() {
+            self.cache_name = Some(name.clone());
+        } else if let Some(name) = &self.cache_name
             && !token.cache_names.contains(name)
         {
             self.cache_name = None;

@@ -28,7 +28,7 @@ fn opens_with_saved_values_and_an_empty_token_and_revalidates_the_selection() {
 
     let token = jwt(
         NOW + 3600,
-        json!({ "main": { "r": 1 }, "team-*": { "r": 1 } }),
+        json!({ "main": { "r": 1 }, "other": { "r": 1 }, "team-*": { "r": 1 } }),
     );
     state.update(Message::TokenChanged(token), fixed_time());
     assert_eq!(state.cache_name.as_deref(), Some("main"));
@@ -44,7 +44,7 @@ fn opens_with_saved_values_and_an_empty_token_and_revalidates_the_selection() {
 
     let token = jwt(
         NOW + 3600,
-        json!({ "next": { "r": 1 }, "main": { "w": 1 } }),
+        json!({ "next": { "r": 1 }, "other": { "r": 1 }, "main": { "w": 1 } }),
     );
     state.update(Message::TokenChanged(token), fixed_time());
     assert!(state.cache_name.is_none());
@@ -73,6 +73,27 @@ fn opens_with_saved_values_and_an_empty_token_and_revalidates_the_selection() {
     assert_eq!(reopened.server_name, saved.server_name);
     assert_eq!(reopened.cache_name.as_deref(), Some("main"));
     assert!(reopened.token.is_empty());
+}
+
+#[test]
+fn selects_the_only_readable_cache_from_the_token() {
+    let saved = saved_cache();
+    let token = jwt(
+        NOW + 3600,
+        json!({ "next": { "r": 1 }, "main": { "w": 1 }, "team-*": { "r": 1 } }),
+    );
+
+    for metadata in [None, Some(&saved)] {
+        let mut state = State::new(metadata, true);
+        state.update(Message::UrlChanged(saved.server_url.clone()), fixed_time());
+        state.update(Message::TokenChanged(token.clone()), fixed_time());
+
+        assert_eq!(state.cache_name.as_deref(), Some("next"));
+        assert!(matches!(
+            state.update(Message::Connect, fixed_time()),
+            Action::Connect(_)
+        ));
+    }
 }
 
 #[test]
