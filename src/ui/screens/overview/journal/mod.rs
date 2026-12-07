@@ -236,6 +236,8 @@ pub(crate) fn rebuild_status(i18n: &I18n, run: &Run) -> (String, Color) {
         Some(Err(Error::MissingFlake)) => ("overview-rebuild-missing-flake", colors::DANGER),
         Some(Err(Error::BuildResult)) => ("overview-rebuild-build-result", colors::DANGER),
         Some(Err(Error::BuildOutdated)) => ("overview-rebuild-build-outdated", colors::DANGER),
+        Some(Err(Error::RebuildBusy)) => ("overview-rebuild-busy", colors::DANGER),
+        Some(Err(Error::RebuildLock)) => ("overview-rebuild-lock-error", colors::DANGER),
         Some(Err(Error::History)) => ("overview-rebuild-history-error", colors::DANGER),
         Some(Err(Error::TargetUnavailable)) => {
             ("overview-rebuild-target-unavailable", colors::DANGER)

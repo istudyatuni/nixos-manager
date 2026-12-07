@@ -83,4 +83,6 @@ overview-cache-expired = Срок действия токена кеша { $cach
 overview-cache-expiring = Срок действия токена кеша { $cache } скоро истечёт ({ $date }).
 overview-rebuild-step-history = Подготовка истории сборок
 overview-rebuild-history-error = Не удалось прочитать или сохранить историю сборок.
+overview-rebuild-busy = В другом окне уже идёт сборка или применение конфигурации. Повторите попытку после завершения.
+overview-rebuild-lock-error = Не удалось заблокировать файл сборки в каталоге состояния приложения.
 overview-rebuild-target-unavailable = Выбранная конфигурация недоступна или уже активна. Обновите историю сборок.

@@ -3,6 +3,25 @@ use std::os::unix::fs::symlink;
 use super::*;
 
 #[test]
+fn rebuild_lock_rejects_a_second_run_independently_of_history() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let directory = temp.path().join("state");
+    let auto_roots = temp.path().join("auto");
+    let history = Session::open_in(&directory, &auto_roots)?;
+    let first = state::Lock::for_rebuild(&directory)
+        .ok()
+        .expect("first run");
+    drop(history);
+    assert!(matches!(
+        state::Lock::for_rebuild(&directory),
+        Err(crate::rebuild::Error::RebuildBusy)
+    ));
+    drop(first);
+    assert!(state::Lock::for_rebuild(&directory).is_ok());
+    Ok(())
+}
+
+#[test]
 fn history_uses_generation_kernel_versions_and_falls_back_to_unambiguous_modules() -> io::Result<()>
 {
     let temp = tempfile::tempdir()?;

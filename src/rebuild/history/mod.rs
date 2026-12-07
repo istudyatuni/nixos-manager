@@ -1,9 +1,7 @@
 use std::{
     collections::{BTreeMap, HashSet},
-    env,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -14,9 +12,9 @@ use nixos_manager_apply_protocol::{
     system::{State as SystemState, Target as SystemTarget},
     system_script,
 };
-use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
 
+use super::state;
 use crate::config::{prepare_json, read_json};
 
 const VERSION: u32 = 1;
@@ -223,29 +221,22 @@ pub(super) struct Session {
     directory: PathBuf,
     auto_roots: PathBuf,
     history: History,
-    lock: File,
+    _lock: state::Lock,
 }
 
 impl Session {
     pub(super) fn open() -> io::Result<Self> {
-        Self::open_in(&state_directory()?, Path::new(AUTO_ROOTS))
+        Self::open_in(&state::directory()?, Path::new(AUTO_ROOTS))
     }
 
     fn open_in(directory: &Path, auto_roots: &Path) -> io::Result<Self> {
-        fs::create_dir_all(directory)?;
+        let lock = state::Lock::acquire(directory, "history.lock")?;
         let directory = fs::canonicalize(directory)?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(directory.join("history.lock"))?;
-        flock(&lock, FlockOperation::NonBlockingLockExclusive)?;
         let mut session = Self {
             history: History::default(),
             directory,
             auto_roots: auto_roots.to_owned(),
-            lock,
+            _lock: lock,
         };
         session.history = load(&session.directory)?;
         if session.history.reconcile(&session.directory, auto_roots)? {
@@ -400,13 +391,6 @@ impl Session {
 
     pub(super) fn snapshot(&self) -> Snapshot {
         self.history.snapshot()
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        // A subprocess forked by another thread can briefly inherit the file before exec.
-        let _ = flock(&self.lock, FlockOperation::Unlock);
     }
 }
 
@@ -571,15 +555,6 @@ fn add_target<'a>(targets: &'a mut BTreeMap<PathBuf, Target>, system: &Path) -> 
     targets
         .entry(system.to_owned())
         .or_insert_with(|| Target::new(system))
-}
-
-fn state_directory() -> io::Result<PathBuf> {
-    let path = env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| env::home_dir().map(|home| home.join(".local/state")))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no state directory"))?;
-    Ok(path.join("nixos-manager"))
 }
 
 fn load(directory: &Path) -> io::Result<History> {

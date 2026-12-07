@@ -26,6 +26,7 @@ const NIX_STORE: &str = "/run/current-system/sw/bin/nix-store";
 mod apply;
 pub mod history;
 mod progress;
+mod state;
 
 pub use history::Build;
 pub use progress::DownloadProgress;
@@ -138,6 +139,8 @@ pub enum Error {
     MissingFlake,
     BuildResult,
     BuildOutdated,
+    RebuildBusy,
+    RebuildLock,
     History,
     TargetUnavailable,
 }
@@ -216,6 +219,10 @@ pub async fn run<F: Future<Output = ()> + Send>(
     mut interrupt: mpsc::Receiver<()>,
     emit: impl Fn(Event) -> F + Sync + Send,
 ) -> Result<(), Error> {
+    let directory = state::directory().map_err(|_| Error::RebuildLock)?;
+    let _rebuild_lock = tokio::task::spawn_blocking(move || state::Lock::for_rebuild(&directory))
+        .await
+        .map_err(|_| Error::RebuildLock)??;
     let mut session = loop {
         if interrupt.try_recv().is_ok() {
             return Err(Error::Interrupted);

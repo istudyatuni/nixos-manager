@@ -83,4 +83,6 @@ overview-cache-expired = The token for cache { $cache } expired at { $date }.
 overview-cache-expiring = The token for cache { $cache } expires soon, at { $date }.
 overview-rebuild-step-history = Preparing build history
 overview-rebuild-history-error = Could not read or save build history.
+overview-rebuild-busy = Another window is already building or applying a configuration. Try again when it finishes.
+overview-rebuild-lock-error = Could not lock the build file in the application state directory.
 overview-rebuild-target-unavailable = The selected configuration is unavailable or already active. Refresh the build history.
