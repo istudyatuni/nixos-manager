@@ -156,6 +156,10 @@ impl App {
         column![
             toolbar::view(
                 self.title(),
+                self.rebuild
+                    .as_ref()
+                    .filter(|run| run.is_running() && run.sleep_inhibited)
+                    .map(|_| self.i18n.text("app-sleep-inhibited")),
                 self.settings_available()
                     .then_some(Message::OpenSettingsMenu),
                 self.settings_menu_open.then(|| {

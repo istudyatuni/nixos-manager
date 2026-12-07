@@ -1,4 +1,5 @@
 app-title = NixOS Manager
+app-sleep-inhibited = System sleep is blocked while the configuration is building
 app-settings-menu-general = General
 app-settings-menu-cache = Cache
 app-open-settings = Application Settings

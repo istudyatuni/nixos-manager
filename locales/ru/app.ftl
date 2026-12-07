@@ -1,4 +1,5 @@
 app-title = NixOS Manager
+app-sleep-inhibited = На время сборки переход в спящий режим приостановлен
 app-settings-menu-general = Основные
 app-settings-menu-cache = Кеш
 app-open-settings = Настройки приложения

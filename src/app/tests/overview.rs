@@ -130,6 +130,28 @@ fn journal_collapses_after_successful_cache_connection() {
 }
 
 #[tokio::test]
+async fn header_shows_the_sleep_indicator_only_while_inhibited() {
+    let mut app = boot_with_cache(Ok(None));
+    app.rebuild = Some(rebuild::Run::new(rebuild::Steps::default(), false));
+    let renderer = headless().await;
+    let size = Size::new(560.0, 420.0);
+    for (event, visible) in [
+        (rebuild::Event::Started(rebuild::Step::Build), false),
+        (rebuild::Event::SleepInhibited(true), true),
+        (rebuild::Event::SleepInhibited(false), false),
+    ] {
+        let _ = app.update(Message::Rebuild(event));
+        let labels = layout(&mut app.view(), &renderer, size).2;
+        let glyph = icon::glyph("coffee");
+        assert_eq!(labels.contains(glyph), visible);
+        if visible {
+            let title = labels.bounds(&app.title());
+            assert!(labels.bounds(glyph).x >= title.x + title.width);
+        }
+    }
+}
+
+#[tokio::test]
 async fn configuration_build_notice_is_visible_over_settings_only_during_build() {
     let mut app = boot_with_cache(Ok(None));
     app.set_language(LanguagePreference::Russian);

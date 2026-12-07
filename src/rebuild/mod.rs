@@ -26,6 +26,7 @@ const NIX_STORE: &str = "/run/current-system/sw/bin/nix-store";
 mod apply;
 pub mod history;
 mod progress;
+mod sleep;
 mod state;
 
 pub use history::Build;
@@ -149,6 +150,7 @@ pub enum Error {
 pub enum Event {
     Inspected(WorkingCopy),
     Started(Step),
+    SleepInhibited(bool),
     Built(Arc<Build>),
     DownloadProgress(Option<DownloadProgress>),
     InterruptFailed,
@@ -161,6 +163,7 @@ pub struct Run {
     pub step: Step,
     pub outcome: Option<Result<(), Error>>,
     pub interrupting: bool,
+    pub sleep_inhibited: bool,
     pub download: Option<DownloadProgress>,
 }
 
@@ -172,6 +175,7 @@ impl Run {
             step: Step::History,
             outcome: None,
             interrupting: false,
+            sleep_inhibited: false,
             download: None,
         }
     }
@@ -397,16 +401,31 @@ async fn build<F: Future<Output = ()> + Send>(
         .arg(&root)
         .arg(selector)
         .stdin(std::process::Stdio::null());
-    let process = runner.start_interruptible(command, interrupt).await?;
-    let status = runner
-        .finish_reading(
-            process,
-            interrupt,
-            || emit(Event::InterruptFailed),
-            |output| progress::read(output, runner, emit),
-        )
-        .await?;
-    check_status(status)?;
+    let inhibitor = tokio::select! {
+        biased;
+        Some(()) = interrupt.recv() => return Err(Error::Interrupted),
+        inhibitor = sleep::inhibit(runner) => inhibitor,
+    };
+    if inhibitor.is_some() {
+        emit(Event::SleepInhibited(true)).await;
+    }
+    let status = async {
+        let process = runner.start_interruptible(command, interrupt).await?;
+        runner
+            .finish_reading(
+                process,
+                interrupt,
+                || emit(Event::InterruptFailed),
+                |output| progress::read(output, runner, emit),
+            )
+            .await
+    }
+    .await;
+    if inhibitor.is_some() {
+        drop(inhibitor);
+        emit(Event::SleepInhibited(false)).await;
+    }
+    check_status(status?)?;
 
     let path = history::resolve_system(&root).ok_or(Error::BuildResult)?;
     let build = Arc::new(session.finish_build(&path).map_err(history_error)?);

@@ -20,6 +20,7 @@ sys-locale = "0.3"
 tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 url = "2"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [dependencies]
 base64 = "0.22"
@@ -36,6 +37,10 @@ sys-locale.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 url.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+zbus = { workspace = true, features = ["p2p"] }
 
 [build-dependencies]
 iced_lucide = "0.1"

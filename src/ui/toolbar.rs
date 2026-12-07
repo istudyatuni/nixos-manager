@@ -1,11 +1,11 @@
 use iced::{
     Center, Element, Fill, Right,
-    widget::{button, container, row, space, text},
+    widget::{button, container, row, space, text, tooltip},
 };
 
 use super::{
     components::{icon, menu, popup},
-    style::{buttons, containers, spacing},
+    style::{TOOLTIP_TEXT_SIZE, buttons, containers, spacing},
 };
 
 const GEAR_SIZE: f32 = 36.0;
@@ -13,6 +13,7 @@ const VERTICAL_PADDING: f32 = 10.0;
 
 pub fn view<'a, Message: Clone + 'a>(
     title: String,
+    sleep_inhibited: Option<String>,
     open_menu: Option<Message>,
     options: Option<[(String, Option<Message>); 2]>,
     dismiss: Message,
@@ -33,8 +34,22 @@ pub fn view<'a, Message: Clone + 'a>(
     .on_press_maybe(open_menu);
     let settings_menu = popup::on_click(gear, options.map(menu::panel), dismiss, Right);
 
+    let mut heading = row![text(title).size(22)]
+        .align_y(Center)
+        .spacing(spacing::MD);
+    if let Some(hint) = sleep_inhibited {
+        heading = heading.push(
+            tooltip(
+                icon::coffee().size(18),
+                text(hint).size(TOOLTIP_TEXT_SIZE),
+                tooltip::Position::Bottom,
+            )
+            .gap(spacing::SM)
+            .style(containers::card),
+        );
+    }
     container(
-        row![text(title).size(22), space().width(Fill), settings_menu]
+        row![heading, space().width(Fill), settings_menu]
             .align_y(Center)
             .spacing(spacing::LG),
     )
