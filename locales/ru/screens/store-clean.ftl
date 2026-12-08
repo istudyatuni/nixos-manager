@@ -37,6 +37,7 @@ store-estimate-interrupting = Прерывание оценки…
 store-estimate-interrupt-failed = Не удалось прервать оценку. Попробуйте ещё раз.
 store-estimate-interrupted = Оценка прервана.
 store-estimate-failed = Не удалось оценить объём. Подробности в журнале.
+store-estimate-completed = Оценка очистки завершена.
 store-estimate-result = Будет удалено: примерно { $size }
 store-size = { $amount } { $unit ->
     [mib] МиБ

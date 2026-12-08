@@ -1,8 +1,11 @@
 use iced::{Task, clipboard, futures::SinkExt, stream};
 use tokio::sync::mpsc;
 
-use super::{App, Message};
-use crate::store_clean::DiskUsage;
+use super::{
+    App, Message,
+    notifications::{Level, TimedOperation},
+};
+use crate::store_clean::{DiskUsage, Operation, Outcome};
 use crate::ui::screens::{
     Screen,
     store_clean::{Cancellation, Message as Action, Run},
@@ -50,6 +53,7 @@ impl App {
                     interrupt: sender,
                     cancellation: Cancellation::Available,
                 });
+                self.start_operation_timer(TimedOperation::Store(operation));
                 let runner = self.commands.clone();
                 return Task::run(
                     stream::channel(1, async move |mut events| {
@@ -73,5 +77,54 @@ impl App {
             Action::Start(_) => {}
         }
         Task::none()
+    }
+
+    pub(super) fn finish_store_operation(
+        &mut self,
+        operation: Operation,
+        outcome: Outcome,
+    ) -> Task<Message> {
+        if self.store_maintenance.active_run(operation).is_none() {
+            return Task::none();
+        }
+        if matches!(
+            outcome,
+            Outcome::Estimated(_) | Outcome::Freed(_) | Outcome::Empty | Outcome::Completed
+        ) {
+            self.overview.set_journal_expanded(false);
+        }
+        let notification = self.notify_completion(TimedOperation::Store(operation), |app| {
+            let (level, key) = match &outcome {
+                Outcome::Interrupted => return None,
+                Outcome::Failed => (
+                    Level::Error,
+                    match operation {
+                        Operation::Estimate => "store-estimate-failed",
+                        Operation::Clean => "store-clean-failed",
+                        Operation::Optimise => "store-optimise-failed",
+                    },
+                ),
+                Outcome::Empty => (Level::Info, "store-clean-empty"),
+                _ => (
+                    Level::Info,
+                    match operation {
+                        Operation::Estimate => "store-estimate-completed",
+                        Operation::Clean => "store-clean-completed",
+                        Operation::Optimise => "store-optimise-completed",
+                    },
+                ),
+            };
+            Some((level, app.i18n.text(key)))
+        });
+        self.store_maintenance.finish(operation, outcome);
+        let follow_up = if self.pending_close.is_none()
+            && matches!(self.screen, Screen::StoreMaintenance)
+            && operation != Operation::Estimate
+        {
+            self.refresh_disk_usage()
+        } else {
+            self.finish_pending_close()
+        };
+        Task::batch([follow_up, notification])
     }
 }

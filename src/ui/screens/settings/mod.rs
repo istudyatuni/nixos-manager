@@ -13,8 +13,8 @@ use iced::{
 use crate::{
     config::{
         CONFIG_DIRECTORY, Config, DEFAULT_REPO_PATH, LogRetention, MIN_LOG_LINE_LIMIT,
-        RepositoryUrlError, SaveError, display_repo_path, github_repository, valid_branch,
-        valid_token,
+        NotificationThreshold, RepositoryUrlError, SaveError, display_repo_path, github_repository,
+        valid_branch, valid_token,
     },
     git::{self, Branch, RemoteBranchesError, RemoteRefs},
     i18n::{I18n, LanguagePreference},
@@ -31,6 +31,7 @@ mod repository_input;
 use repository_input::RepositoryInput;
 
 const DEFAULT_CUSTOM_LOG_RETENTION_DAYS: NonZeroU32 = NonZeroU32::new(30).unwrap();
+const DEFAULT_CUSTOM_NOTIFICATION_MINUTES: NonZeroU32 = NonZeroU32::new(10).unwrap();
 
 #[derive(Clone)]
 pub enum Message {
@@ -39,6 +40,8 @@ pub enum Message {
     LogLineLimitChanged(String),
     LogRetentionChanged(LogRetention),
     LogRetentionDaysChanged(String),
+    NotificationThresholdChanged(NotificationThreshold),
+    NotificationMinutesChanged(String),
     RepositoryChanged(String),
     RepositoryBlurred,
     TokenChanged(String),
@@ -117,6 +120,7 @@ pub struct State {
     draft: Config,
     log_line_limit_input: String,
     log_retention_days_input: String,
+    notification_minutes_input: String,
     error: Option<SaveError>,
     saving: bool,
     git_available: bool,
@@ -161,6 +165,11 @@ impl State {
                 _ => DEFAULT_CUSTOM_LOG_RETENTION_DAYS,
             }
             .to_string(),
+            notification_minutes_input: match draft.notification_threshold {
+                NotificationThreshold::Custom(minutes) => minutes,
+                _ => DEFAULT_CUSTOM_NOTIFICATION_MINUTES,
+            }
+            .to_string(),
             draft,
             error: None,
             saving: false,
@@ -197,6 +206,7 @@ impl State {
         self.draft != *self.original
             || self.log_line_limit_invalid()
             || self.log_retention_days_invalid()
+            || self.notification_minutes_invalid()
     }
 
     fn log_line_limit_invalid(&self) -> bool {
@@ -212,12 +222,24 @@ impl State {
             && self.log_retention_days().is_none()
     }
 
+    fn notification_minutes(&self) -> Option<NonZeroU32> {
+        self.notification_minutes_input.parse().ok()
+    }
+
+    fn notification_minutes_invalid(&self) -> bool {
+        matches!(
+            self.draft.notification_threshold,
+            NotificationThreshold::Custom(_)
+        ) && self.notification_minutes().is_none()
+    }
+
     fn can_save(&self, operation_idle: bool) -> bool {
         operation_idle
             && !self.saving
             && self.draft != *self.original
             && !self.log_line_limit_invalid()
             && !self.log_retention_days_invalid()
+            && !self.notification_minutes_invalid()
     }
 
     fn can_dismiss_from_backdrop(&self) -> bool {
@@ -543,6 +565,15 @@ impl State {
                 self.log_retention_days_input = value;
                 if let Some(days) = self.log_retention_days() {
                     self.draft.log_retention = LogRetention::Custom(days);
+                }
+            }
+            Message::NotificationThresholdChanged(value) => {
+                self.draft.notification_threshold = value
+            }
+            Message::NotificationMinutesChanged(value) => {
+                self.notification_minutes_input = value;
+                if let Some(minutes) = self.notification_minutes() {
+                    self.draft.notification_threshold = NotificationThreshold::Custom(minutes);
                 }
             }
             Message::RepositoryChanged(value) => {
@@ -943,6 +974,40 @@ mod tests {
         let state = State::new(Section::General, Some(&config), None, false);
         assert_eq!(state.log_retention_days_input, "12");
         assert!(!state.can_save(true));
+    }
+
+    #[test]
+    fn custom_notification_threshold_defaults_to_ten_minutes_and_saves_positive_values() {
+        let mut state = State::new(Section::General, None, None, false);
+        assert_eq!(
+            state.draft.notification_threshold,
+            NotificationThreshold::TenMinutes
+        );
+        assert_eq!(state.notification_minutes_input, "10");
+        state.update(
+            Message::NotificationThresholdChanged(NotificationThreshold::Custom(
+                state.notification_minutes().unwrap(),
+            )),
+            true,
+        );
+        for value in ["", "0", "-1", "4294967296"] {
+            state.update(Message::NotificationMinutesChanged(value.into()), true);
+            assert!(state.notification_minutes_invalid());
+            assert!(matches!(state.update(Message::Save, true), Action::None));
+        }
+        state.update(Message::NotificationMinutesChanged("25".into()), true);
+        let Action::Save(config) = state.update(Message::Save, true) else {
+            panic!("expected the custom threshold to be saved");
+        };
+        let saved = serde_json::to_value(config).unwrap();
+        assert_eq!(
+            saved["notification_threshold"],
+            serde_json::json!({"custom": 25})
+        );
+        let config = serde_json::from_value(saved).unwrap();
+        let reopened = State::new(Section::General, Some(&config), None, false);
+        assert_eq!(reopened.notification_minutes_input, "25");
+        assert!(!reopened.can_save(true));
     }
 
     #[test]

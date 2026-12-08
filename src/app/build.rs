@@ -8,7 +8,10 @@ use crate::{
     ui::screens::{Screen, overview},
 };
 
-use super::{App, Message};
+use super::{
+    App, Message,
+    notifications::{Level, TimedOperation},
+};
 
 impl App {
     pub(super) fn start_rebuild(&mut self) -> Task<Message> {
@@ -49,6 +52,7 @@ impl App {
         self.rebuild_interrupt = Some(interrupt_request);
         let ready = matches!(&request, rebuild::Request::Ready(_));
         self.rebuild = Some(rebuild::Run::new(steps, ready));
+        self.start_operation_timer(TimedOperation::Rebuild);
         self.history_generation += 1;
         self.history_refreshing = false;
         self.overview.set_journal_expanded(true);
@@ -106,16 +110,29 @@ impl App {
                     if !matches!(&self.screen, Screen::CacheSettings(state) if state.busy())
                         && let Some(id) = self.pending_close.take()
                     {
+                        self.operation_timer = None;
                         return window::close(id);
                     }
                     self.overview.set_rebuild_error(&self.i18n, Some(run));
                     let repository = !run.ready;
+                    let notification = self.notify_completion(TimedOperation::Rebuild, |app| {
+                        let level = match outcome {
+                            Ok(()) => Level::Info,
+                            Err(rebuild::Error::Cancelled | rebuild::Error::Interrupted) => {
+                                return None;
+                            }
+                            Err(_) => Level::Error,
+                        };
+                        let run = app.rebuild.as_ref()?;
+                        Some((level, overview::rebuild_status(&app.i18n, run).0))
+                    });
                     let history = self.refresh_history();
-                    return if repository {
-                        Task::batch([history, self.inspect_repository()])
+                    let inspect = if repository {
+                        self.inspect_repository()
                     } else {
-                        history
+                        Task::none()
                     };
+                    return Task::batch([history, inspect, notification]);
                 }
             }
         }

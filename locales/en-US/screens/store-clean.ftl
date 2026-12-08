@@ -37,6 +37,7 @@ store-estimate-interrupting = Interrupting the estimate…
 store-estimate-interrupt-failed = Could not interrupt the estimate. Try again.
 store-estimate-interrupted = Estimate interrupted.
 store-estimate-failed = Could not estimate the size. See the logs for details.
+store-estimate-completed = Cleanup estimate complete.
 store-estimate-result = To be deleted: approximately { $size }
 store-size = { $amount } { $unit ->
     [mib] MiB

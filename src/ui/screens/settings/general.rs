@@ -7,7 +7,7 @@ use iced::{
 };
 
 use crate::{
-    config::{LogRetention, MIN_LOG_LINE_LIMIT, UI_SCALES},
+    config::{LogRetention, MIN_LOG_LINE_LIMIT, NotificationThreshold, UI_SCALES},
     i18n::{I18n, LanguagePreference},
     ui::{
         components::{icon, text_input::text_input},
@@ -15,7 +15,9 @@ use crate::{
     },
 };
 
-use super::{DEFAULT_CUSTOM_LOG_RETENTION_DAYS, Message, State};
+use super::{
+    DEFAULT_CUSTOM_LOG_RETENTION_DAYS, DEFAULT_CUSTOM_NOTIFICATION_MINUTES, Message, State,
+};
 
 impl State {
     pub(super) fn general_form<'a>(
@@ -67,7 +69,7 @@ impl State {
                 .digits_only()
                 .invalid(retention_days_invalid)
                 .on_input_maybe(editing.then_some(Message::LogRetentionDaysChanged))
-                .on_submit_maybe(submit);
+                .on_submit_maybe(submit.clone());
             row![
                 text(i18n.text("settings-log-retention-days")).size(14),
                 space().width(Fill),
@@ -82,7 +84,54 @@ impl State {
                 .color(colors::DANGER)
         }))
         .spacing(spacing::LG);
-        column![interface, logs].spacing(spacing::XL)
+        column![interface, logs, self.notifications(i18n, editing, submit)].spacing(spacing::XL)
+    }
+
+    fn notifications<'a>(
+        &'a self,
+        i18n: &'a I18n,
+        editing: bool,
+        submit: Option<Message>,
+    ) -> Column<'a, Message> {
+        let threshold = self.draft.notification_threshold;
+        let custom = self
+            .notification_minutes()
+            .unwrap_or(DEFAULT_CUSTOM_NOTIFICATION_MINUTES);
+        let invalid = self.notification_minutes_invalid();
+        column![
+            text(i18n.text("settings-notifications-section")).size(18),
+            column![
+                notification_field(i18n, threshold, custom, editing),
+                text(i18n.text("settings-notification-threshold-hint"))
+                    .size(13)
+                    .color(colors::TEXT_MUTED)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            ]
+            .spacing(spacing::SM),
+        ]
+        .push(
+            matches!(threshold, NotificationThreshold::Custom(_)).then(|| {
+                let minutes = text_input("", &self.notification_minutes_input)
+                    .width(176)
+                    .digits_only()
+                    .invalid(invalid)
+                    .on_input_maybe(editing.then_some(Message::NotificationMinutesChanged))
+                    .on_submit_maybe(submit);
+                row![
+                    text(i18n.text("settings-notification-minutes")).size(14),
+                    space().width(Fill),
+                    minutes,
+                ]
+                .align_y(Center)
+                .spacing(spacing::LG)
+            }),
+        )
+        .push(invalid.then(|| {
+            text(i18n.text("settings-notification-minutes-invalid"))
+                .size(13)
+                .color(colors::DANGER)
+        }))
+        .spacing(spacing::LG)
     }
 }
 
@@ -170,6 +219,41 @@ fn retention_field(
         selected,
         editing,
         Message::LogRetentionChanged,
+    )
+}
+
+fn notification_field(
+    i18n: &I18n,
+    selected: NotificationThreshold,
+    custom_minutes: NonZeroU32,
+    editing: bool,
+) -> Row<'_, Message> {
+    use NotificationThreshold::{Custom, Hour, Never, TenMinutes, ThirtyMinutes, TwentyMinutes};
+
+    let custom = match selected {
+        Custom(_) => selected,
+        _ => Custom(custom_minutes),
+    };
+    let options = [
+        (Never, "settings-notification-never"),
+        (TenMinutes, "settings-notification-ten-minutes"),
+        (TwentyMinutes, "settings-notification-twenty-minutes"),
+        (ThirtyMinutes, "settings-notification-thirty-minutes"),
+        (Hour, "settings-notification-hour"),
+        (custom, "settings-notification-custom"),
+    ]
+    .into_iter()
+    .map(|(value, key)| SelectOption {
+        value,
+        label: i18n.text(key),
+    })
+    .collect();
+    select_field(
+        i18n.text("settings-notification-threshold"),
+        options,
+        selected,
+        editing,
+        Message::NotificationThresholdChanged,
     )
 }
 

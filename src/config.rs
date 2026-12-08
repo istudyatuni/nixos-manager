@@ -5,6 +5,7 @@ use std::{
     num::{NonZeroU32, NonZeroUsize},
     os::unix::fs::PermissionsExt,
     path::{self, Component, Path, PathBuf},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -32,6 +33,32 @@ pub enum LogRetention {
     Custom(NonZeroU32),
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationThreshold {
+    Never,
+    #[default]
+    TenMinutes,
+    TwentyMinutes,
+    ThirtyMinutes,
+    Hour,
+    Custom(NonZeroU32),
+}
+
+impl NotificationThreshold {
+    pub fn exceeded_by(self, elapsed: Duration) -> bool {
+        let minutes = match self {
+            Self::Never => return false,
+            Self::TenMinutes => 10,
+            Self::TwentyMinutes => 20,
+            Self::ThirtyMinutes => 30,
+            Self::Hour => 60,
+            Self::Custom(minutes) => minutes.get(),
+        };
+        elapsed > Duration::from_secs(u64::from(minutes) * 60)
+    }
+}
+
 #[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Config {
     #[serde(default)]
@@ -42,6 +69,8 @@ pub struct Config {
     pub log_line_limit: NonZeroUsize,
     #[serde(default)]
     pub log_retention: LogRetention,
+    #[serde(default)]
+    pub notification_threshold: NotificationThreshold,
     pub repository: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub token: String,
@@ -58,6 +87,7 @@ impl Default for Config {
             ui_scale: DEFAULT_UI_SCALE,
             log_line_limit: DEFAULT_LOG_LINE_LIMIT,
             log_retention: LogRetention::default(),
+            notification_threshold: NotificationThreshold::default(),
             repository: String::new(),
             token: String::new(),
             path: DEFAULT_REPO_PATH.into(),
@@ -299,6 +329,25 @@ pub fn valid_branch(branch: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notifications_use_the_configured_duration_threshold() {
+        for (threshold, minutes) in [
+            (NotificationThreshold::default(), 10),
+            (NotificationThreshold::TwentyMinutes, 20),
+            (NotificationThreshold::ThirtyMinutes, 30),
+            (NotificationThreshold::Hour, 60),
+            (
+                NotificationThreshold::Custom(NonZeroU32::new(3).unwrap()),
+                3,
+            ),
+        ] {
+            let limit = Duration::from_secs(minutes * 60);
+            assert!(!threshold.exceeded_by(limit));
+            assert!(threshold.exceeded_by(limit + Duration::from_secs(1)));
+        }
+        assert!(!NotificationThreshold::Never.exceeded_by(Duration::MAX));
+    }
 
     #[test]
     fn config_raises_an_old_log_limit_below_the_minimum() {

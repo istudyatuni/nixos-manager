@@ -7,7 +7,7 @@ use iced::{
 use crate::{
     app::{App, Message},
     command_runner::LogLine,
-    config::{Config, LogRetention},
+    config::{Config, LogRetention, NotificationThreshold},
     i18n::LanguagePreference,
     ui::{
         icon,
@@ -31,6 +31,10 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
     .unwrap();
     assert_eq!(config.log_line_limit.get(), 10_000);
     assert_eq!(config.log_retention, LogRetention::Month);
+    assert_eq!(
+        config.notification_threshold,
+        NotificationThreshold::TenMinutes
+    );
     let load = |config| Message::Loaded(Ok(Some(config)), Ok(None), false, Default::default());
     let lines: Vec<_> = (1..=101).map(|number| number.to_string()).collect();
     let full_log = lines.join("\n");
@@ -57,6 +61,20 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
     assert!(labels.contains("Keep logs for"));
     assert!(!labels.contains("Number of days"));
     assert!(!labels.contains("GitHub repository URL"));
+    assert!(labels.bounds("Logs").y < labels.bounds("Notifications").y);
+    let threshold = labels.bounds("Notify for operations longer than");
+    let hint = labels.bounds(
+        "You’ll be notified when an operation finishes if it took longer than the selected time",
+    );
+    assert!(threshold.y + threshold.height <= hint.y);
+    assert!(!labels.contains("Number of minutes"));
+    let _ = app.update(Message::Settings(
+        settings::Message::NotificationThresholdChanged(NotificationThreshold::Custom(
+            10.try_into().unwrap(),
+        )),
+    ));
+    let labels = layout(&mut app.view(), &renderer, Size::new(800.0, 1000.0)).2;
+    assert!(labels.contains("Number of minutes"));
 
     let _ = app.update(Message::Settings(settings::Message::LogLineLimitChanged(
         "100".into(),

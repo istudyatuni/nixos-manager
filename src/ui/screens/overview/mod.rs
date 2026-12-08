@@ -404,7 +404,9 @@ fn configured<'a>(
         .into()
 }
 
-fn download_status_parts(download: &DownloadStatus) -> Option<(&'static str, Color, Option<&str>)> {
+pub(crate) fn download_status_parts(
+    download: &DownloadStatus,
+) -> Option<(&'static str, Color, Option<&str>)> {
     let (key, color, detail) = match download {
         DownloadStatus::Idle => return None,
         DownloadStatus::Running => ("overview-download-running", colors::INFO, None),

@@ -5,7 +5,10 @@ use crate::{
     ui::screens::{Screen, overview},
 };
 
-use super::{App, Message};
+use super::{
+    App, Message,
+    notifications::{Level, TimedOperation},
+};
 
 impl App {
     pub(super) fn download_repository(&mut self) -> Task<Message> {
@@ -21,6 +24,7 @@ impl App {
             self.rebuild = None;
             self.overview.set_rebuild_error(&self.i18n, None);
             self.download = overview::DownloadStatus::Running;
+            self.start_operation_timer(TimedOperation::Download);
             self.overview.set_journal_expanded(true);
             self.overview.set_download_error(&self.i18n, &self.download);
             self.working_copy.matches_revision = false;
@@ -50,13 +54,24 @@ impl App {
                 }
             });
         self.refresh_repository_status();
+        let level = if result.is_ok() {
+            Level::Info
+        } else {
+            Level::Error
+        };
         self.download = overview::DownloadStatus::Finished(result);
         self.overview.set_download_error(&self.i18n, &self.download);
-        if let Screen::Settings(state) = &mut self.screen {
+        let notification = self.notify_completion(TimedOperation::Download, |app| {
+            let (key, _, _) = overview::download_status_parts(&app.download)?;
+            Some((level, app.i18n.text(key)))
+        });
+        let inspect = if let Screen::Settings(state) = &mut self.screen {
             state.refresh_local_branches();
-            return self.lookup_settings_branches(None);
-        }
-        self.inspect_repository()
+            self.lookup_settings_branches(None)
+        } else {
+            self.inspect_repository()
+        };
+        Task::batch([inspect, notification])
     }
 
     pub(super) fn inspect_repository(&mut self) -> Task<Message> {

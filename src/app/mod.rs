@@ -1,4 +1,9 @@
-use std::{env, io, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    env, io,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use iced::{
     Event, Subscription, Task, Theme, clipboard, event, futures::stream::unfold, keyboard,
@@ -29,6 +34,7 @@ mod cache;
 mod cleanup;
 mod history;
 mod journal;
+mod notifications;
 mod repository;
 mod settings;
 mod view;
@@ -61,6 +67,7 @@ pub struct App {
     store_maintenance: store_clean::State,
     disk_usage_generation: u64,
     pending_close: Option<window::Id>,
+    operation_timer: Option<(notifications::TimedOperation, Instant)>,
     overview: overview::State,
     current_session_history: Option<PathBuf>,
     commands: CommandRunner,
@@ -143,6 +150,7 @@ impl App {
             store_maintenance: store_clean::State::default(),
             disk_usage_generation: 0,
             pending_close: None,
+            operation_timer: None,
             overview: overview::State::default(),
             current_session_history: log.as_ref().map(|log| log.history_path().to_owned()),
             commands: CommandRunner::new(journal).with_session_log(log),
@@ -354,23 +362,7 @@ impl App {
                 }
             }
             Message::StoreMaintenanceFinished(operation, outcome) => {
-                if self.store_maintenance.active_run(operation).is_none() {
-                    return Task::none();
-                }
-                if matches!(
-                    outcome,
-                    Outcome::Estimated(_) | Outcome::Freed(_) | Outcome::Empty | Outcome::Completed
-                ) {
-                    self.overview.set_journal_expanded(false);
-                }
-                self.store_maintenance.finish(operation, outcome);
-                if self.pending_close.is_none()
-                    && matches!(self.screen, Screen::StoreMaintenance)
-                    && operation != Operation::Estimate
-                {
-                    return self.refresh_disk_usage();
-                }
-                return self.finish_pending_close();
+                return self.finish_store_operation(operation, outcome);
             }
             Message::BuildHistory(message) => return self.update_history(message),
             Message::HistoryRead(generation, snapshot) => {
