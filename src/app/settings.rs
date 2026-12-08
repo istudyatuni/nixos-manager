@@ -203,7 +203,6 @@ impl App {
                 }) {
                     self.rebuild = None;
                     self.built = None;
-                    self.clear_journal();
                 }
                 self.config = Some(config);
                 self.load_error = false;

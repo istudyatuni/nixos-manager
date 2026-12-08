@@ -37,7 +37,6 @@ impl App {
                 cached,
             },
             steps,
-            needs_build,
         )
     }
 
@@ -45,7 +44,6 @@ impl App {
         &mut self,
         request: rebuild::Request,
         steps: rebuild::Steps,
-        clear: bool,
     ) -> Task<Message> {
         let (interrupt_request, interrupt) = mpsc::channel(1);
         self.rebuild_interrupt = Some(interrupt_request);
@@ -54,9 +52,6 @@ impl App {
         self.history_generation += 1;
         self.history_refreshing = false;
         self.overview.set_journal_expanded(true);
-        if clear {
-            self.clear_journal();
-        }
         self.overview.set_rebuild_error(&self.i18n, None);
         let mut runner = self.commands.clone();
         if let rebuild::Request::Repository { config, .. } = &request {

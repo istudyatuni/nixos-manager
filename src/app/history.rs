@@ -104,11 +104,7 @@ impl App {
             build_history::Action::Refresh => self.refresh_history(),
             build_history::Action::Activate(target) => {
                 self.screen = Screen::Overview;
-                self.start_run(
-                    rebuild::Request::Ready(target),
-                    rebuild::Steps::ACTIVATE,
-                    true,
-                )
+                self.start_run(rebuild::Request::Ready(target), rebuild::Steps::ACTIVATE)
             }
             build_history::Action::Remove(marked) => {
                 let runner = self.commands.clone();

@@ -425,7 +425,6 @@ mod tests {
 
     fn line(text: &str) -> LogLine {
         LogLine {
-            generation: 0,
             text: text.into(),
             is_command: false,
             failure: None,

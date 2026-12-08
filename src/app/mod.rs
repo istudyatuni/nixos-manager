@@ -417,14 +417,7 @@ impl App {
                     .update_selection(target, action)
                     .map_or_else(Task::none, clipboard::write_primary);
             }
-            Message::CommandLogs(lines) => {
-                let generation = self.commands.generation();
-                self.overview.append_journal(
-                    lines
-                        .into_iter()
-                        .filter(|line| line.generation == generation),
-                );
-            }
+            Message::CommandLogs(lines) => self.overview.append_journal(lines),
             Message::Rebuild(event) => return self.update_rebuild(event),
             Message::RepositoryInspected(generation, status) => {
                 self.repository_inspected(generation, status);
@@ -539,10 +532,5 @@ impl App {
         }
         self.pending_close = None;
         window::close(id)
-    }
-
-    fn clear_journal(&mut self) {
-        self.commands.next_generation();
-        self.overview.clear_journal();
     }
 }

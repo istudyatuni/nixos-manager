@@ -292,13 +292,13 @@ mod tests {
     use tokio::{process::Command, runtime};
 
     #[test]
-    fn keeps_redacted_logs_and_ordered_actions_across_journal_generations() -> io::Result<()> {
+    fn keeps_redacted_logs_and_ordered_actions_when_the_journal_closes() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path();
         let first = SessionLog::start_in(path)?;
         let second = SessionLog::start_in(path)?;
         let (sender, mut journal) = mpsc::channel(16);
-        let mut runner = CommandRunner::new(sender)
+        let runner = CommandRunner::new(sender)
             .with_session_log(Some(first.sender()))
             .with_secret("test-secret".into());
         let invalid_parent = path.join("file");
@@ -317,10 +317,9 @@ mod tests {
                 command.args(["%s\n", "test-secret"]);
                 first_command.log_command(&command).await;
                 first_command.log_output_line(b"test-secret").await;
-                assert_eq!(journal.recv().await.unwrap().generation, 0);
+                assert!(journal.recv().await.unwrap().is_command);
                 assert_eq!(journal.recv().await.unwrap().text, "***");
 
-                runner.next_generation();
                 runner.log_output_line(b"interleaved\nother line").await;
                 first_command
                     .log_output_line(b"failed output\nmore failed output")

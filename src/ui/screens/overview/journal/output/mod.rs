@@ -283,7 +283,6 @@ mod tests {
             .expect("software renderer");
         let mut output = Output::default();
         output.append(["first line", "second line"].map(|line| LogLine {
-            generation: 0,
             text: line.to_owned(),
             is_command: false,
             failure: None,

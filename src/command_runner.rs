@@ -26,7 +26,6 @@ pub const COMMAND_PROMPT: &str = "$ ";
 
 #[derive(Clone)]
 pub struct LogLine {
-    pub generation: u64,
     pub text: String,
     pub is_command: bool,
     pub failure: Option<CommandFailure>,
@@ -38,7 +37,6 @@ pub struct CommandRunner {
     session_log: Option<LogSender>,
     command_log: Option<CommandLog>,
     failed_command: Option<Arc<Mutex<Option<CommandLog>>>>,
-    generation: u64,
     secret: String,
     output_redactor: Option<fn(&mut String)>,
 }
@@ -84,7 +82,6 @@ impl CommandRunner {
             session_log: None,
             command_log: None,
             failed_command: None,
-            generation: 0,
             secret: String::new(),
             output_redactor: None,
         }
@@ -178,14 +175,6 @@ impl CommandRunner {
         self
     }
 
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    pub fn next_generation(&mut self) {
-        self.generation += 1;
-    }
-
     pub fn redact(&self, text: &str) -> String {
         if self.secret.is_empty() {
             text.to_owned()
@@ -205,7 +194,6 @@ impl CommandRunner {
         let _ = self
             .journal
             .send(LogLine {
-                generation: self.generation,
                 text,
                 is_command,
                 failure: self.command_log.as_ref().map(CommandLog::failure),

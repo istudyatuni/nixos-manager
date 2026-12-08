@@ -6,6 +6,7 @@ use iced::{
 use crate::{
     app::Message,
     attic,
+    command_runner::LogLine,
     config::Config,
     git,
     i18n::LanguagePreference,
@@ -37,7 +38,7 @@ fn rebuild_steps_start_unchecked_and_keep_the_user_selection_after_download() {
 }
 
 #[test]
-fn journal_collapses_only_after_successful_downloads_and_rebuilds() {
+fn journal_keeps_previous_output_and_collapses_only_after_successful_downloads_and_rebuilds() {
     let mut app = boot_with_cache(Ok(None));
     let config = Config {
         repository: "https://github.com/example/config".into(),
@@ -46,6 +47,11 @@ fn journal_collapses_only_after_successful_downloads_and_rebuilds() {
     app.config = Some(config.clone());
     app.git_available = true;
     assert!(!app.overview.journal_expanded);
+    let _ = app.update(Message::CommandLogs(vec![LogLine {
+        text: "previous output".into(),
+        is_command: false,
+        failure: None,
+    }]));
 
     for result in [
         Ok((git::WorkingCopy::default(), git::DownloadChange::Updated)),
@@ -57,6 +63,10 @@ fn journal_collapses_only_after_successful_downloads_and_rebuilds() {
         assert!(app.overview.journal_expanded);
         let _ = app.update(Message::Downloaded(result));
         assert_eq!(app.overview.journal_expanded, !success);
+        assert_eq!(
+            app.overview.journal_text().as_deref(),
+            Some("previous output")
+        );
     }
 
     for outcome in [
@@ -73,16 +83,56 @@ fn journal_collapses_only_after_successful_downloads_and_rebuilds() {
                 cached: None,
             },
             steps,
-            true,
         );
         assert!(app.overview.journal_expanded);
+        assert_eq!(
+            app.overview.journal_text().as_deref(),
+            Some("previous output")
+        );
         let _ = app.update(Message::Rebuild(rebuild::Event::Started(
             rebuild::Step::Activate,
         )));
         assert!(app.overview.journal_expanded);
         let _ = app.update(Message::Rebuild(rebuild::Event::Finished(outcome)));
         assert_eq!(app.overview.journal_expanded, outcome.is_err());
+        assert_eq!(
+            app.overview.journal_text().as_deref(),
+            Some("previous output")
+        );
     }
+}
+
+#[test]
+fn repository_settings_keep_logs_until_manually_cleared() {
+    let mut app = boot_with_cache(Ok(None));
+    let config = Config {
+        repository: "https://github.com/example/config".into(),
+        branch: "main".into(),
+        ..Config::default()
+    };
+    app.config = Some(config.clone());
+    let log = |text: &str| {
+        Message::CommandLogs(vec![LogLine {
+            text: text.into(),
+            is_command: false,
+            failure: None,
+        }])
+    };
+    let _ = app.update(log("before settings"));
+    let _ = app.update(Message::Saved(Ok(Config {
+        branch: "next".into(),
+        ..config
+    })));
+    let _ = app.update(log("after settings"));
+    assert_eq!(
+        app.overview.journal_text().as_deref(),
+        Some("before settings\nafter settings")
+    );
+
+    let _ = app.update(Message::Overview(overview::Message::ClearJournal));
+    assert!(!app.overview.has_journal());
+    let _ = app.update(log("after clear"));
+    assert_eq!(app.overview.journal_text().as_deref(), Some("after clear"));
 }
 
 #[test]
@@ -509,7 +559,7 @@ async fn ctrl_f_opens_search_when_journal_is_collapsed() {
 
 #[tokio::test]
 async fn shift_enter_navigates_backward_in_journal_search() {
-    use crate::{command_runner::LogLine, ui::screens::overview::SearchAction};
+    use crate::ui::screens::overview::SearchAction;
     use iced::{
         advanced::widget::operation::focusable,
         keyboard::{self, key},
@@ -517,7 +567,6 @@ async fn shift_enter_navigates_backward_in_journal_search() {
 
     let mut app = boot_with_cache(Ok(None));
     app.overview.append_journal([LogLine {
-        generation: 0,
         text: "hit hit hit".into(),
         is_command: false,
         failure: None,
@@ -571,13 +620,12 @@ async fn shift_enter_navigates_backward_in_journal_search() {
 
 #[tokio::test]
 async fn journal_search_input_keeps_its_width_when_the_match_number_grows() {
-    use crate::{command_runner::LogLine, ui::screens::overview::SearchAction};
+    use crate::ui::screens::overview::SearchAction;
 
     let renderer = headless().await;
     for size in [Size::new(800.0, 540.0), Size::new(373.0, 280.0)] {
         let mut app = boot_with_cache(Ok(None));
         app.overview.append_journal([LogLine {
-            generation: 0,
             is_command: false,
             text: "x".repeat(10),
             failure: None,
@@ -609,13 +657,9 @@ async fn journal_search_input_keeps_its_width_when_the_match_number_grows() {
 
 #[tokio::test]
 async fn journal_search_scrolls_to_each_match_in_a_wrapped_line() {
-    use crate::{
-        command_runner::LogLine,
-        ui::{screens::overview::SearchAction, style::spacing},
-    };
+    use crate::ui::{screens::overview::SearchAction, style::spacing};
     let mut app = boot_with_cache(Ok(None));
     app.overview.append_journal([LogLine {
-        generation: 0,
         is_command: false,
         text: format!("start {} START", "word ".repeat(1200)),
         failure: None,
