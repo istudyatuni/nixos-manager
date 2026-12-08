@@ -135,7 +135,7 @@ pub fn view<'a>(
     state: &'a State,
 ) -> Element<'a, Message> {
     responsive(move |size| {
-        let compact = size.width < COMPACT_WIDTH || size.height < COMPACT_HEIGHT;
+        let short = size.height < COMPACT_HEIGHT;
         let (status, journal_run) = match journal.rebuild {
             Some(run) if run.failed() => (
                 Some(selectable_text::centered(
@@ -179,7 +179,7 @@ pub fn view<'a>(
         ))
         .width(Fill)
         .max_width(OUTPUT_WIDTH);
-        if compact {
+        if short {
             journal = journal.max_height(COMPACT_JOURNAL_HEIGHT);
         }
 
@@ -198,7 +198,7 @@ pub fn view<'a>(
         })
         .width(Fill);
 
-        if compact {
+        if short {
             scrollable(page).height(Fill).into()
         } else {
             page.height(Fill).into()

@@ -485,6 +485,31 @@ async fn compact_overview_keeps_actions_menu_to_the_left_of_download() {
 }
 
 #[tokio::test]
+async fn expanded_journal_uses_the_available_height_in_a_narrow_window() {
+    let mut app = boot_with_cache(Ok(None));
+    app.config = Some(Config {
+        repository: "https://github.com/example/config".into(),
+        ..Config::default()
+    });
+    app.overview.set_journal_expanded(true);
+    let _ = app.update(Message::CommandLogs(
+        (0..100)
+            .map(|index| LogLine {
+                text: format!("Log line {index}"),
+                is_command: false,
+                failure: None,
+            })
+            .collect(),
+    ));
+    let renderer = headless().await;
+    let size = Size::new(560.0 / 1.5, 800.0 / 1.5);
+    let (_, _, labels) = layout(&mut app.view(), &renderer, size);
+    let (output, _) = labels.scroll_viewport.expect("scrollable journal output");
+    let padding = crate::ui::style::spacing::LG * 2.0;
+    assert!((output.y + output.height + padding - size.height).abs() < 1.0);
+}
+
+#[tokio::test]
 async fn journal_search_button_opens_and_closes_search() {
     let mut app = boot_with_cache(Ok(None));
     let renderer = headless().await;
