@@ -42,11 +42,20 @@ pub fn view<'a>(
     }
     let banner = state.journal_history.banner(i18n);
     if banner.is_some() || state.journal_expanded {
+        let deletion_error = state.journal_history.deletion_error().map(|label| {
+            container(
+                text(i18n.text(label))
+                    .size(13)
+                    .color(colors::DANGER)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            )
+            .padding(spacing::MD)
+        });
         let output = state.journal_expanded.then(|| {
             // A different file gets its own scroll and text-selection widgets.
             keyed_column([(state.journal_history.selection_id(), log(i18n, state))])
         });
-        content = content.push(column![].push(banner).push(output));
+        content = content.push(column![].push(banner).push(deletion_error).push(output));
     }
 
     container(content)
@@ -91,6 +100,24 @@ fn controls<'a>(
         ("overview-search-journal", SearchAction::Open)
     };
     let has_journal = state.has_journal();
+    let (trash_label, trash_action, trash_style): (_, _, fn(&iced::Theme, _) -> _) =
+        if state.journal_history.is_viewing() {
+            (
+                "overview-delete-archived-journal",
+                state
+                    .journal_history
+                    .deletion_target()
+                    .is_some()
+                    .then_some(Message::DeleteArchivedJournal),
+                buttons::danger,
+            )
+        } else {
+            (
+                "overview-clear-journal",
+                has_journal.then_some(Message::ClearJournal),
+                buttons::secondary,
+            )
+        };
     let (size, gap) = if compact {
         (28.0, spacing::SM)
     } else {
@@ -116,9 +143,9 @@ fn controls<'a>(
         ),
         icon_button::sized(
             icon::trash(),
-            i18n.text("overview-clear-journal"),
-            (has_journal && !state.journal_history.is_viewing()).then_some(Message::ClearJournal),
-            buttons::secondary,
+            i18n.text(trash_label),
+            trash_action,
+            trash_style,
             size,
         ),
     ]

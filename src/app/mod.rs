@@ -1,4 +1,4 @@
-use std::{env, path::PathBuf, sync::Arc, time::Duration};
+use std::{env, io, path::PathBuf, sync::Arc, time::Duration};
 
 use iced::{
     Event, Subscription, Task, Theme, clipboard, event, futures::stream::unfold, keyboard,
@@ -106,6 +106,8 @@ pub enum Message {
     CommandLogs(Vec<LogLine>),
     JournalHistoryListed(u64, Option<Vec<archive::Session>>),
     ArchivedJournalLoaded(u64, Option<Vec<LogLine>>),
+    ConfirmJournalDeletion,
+    ArchivedJournalDeleted(Result<(), io::ErrorKind>),
     Rebuild(rebuild::Event),
     RepositoryInspected(u64, git::WorkingCopy),
 }
@@ -222,6 +224,7 @@ impl App {
     pub fn scale_factor(&self) -> f32 {
         let scale = match &self.screen {
             Screen::Overview
+            | Screen::ConfirmJournalDeletion { .. }
             | Screen::StoreMaintenance
             | Screen::CacheSettings(_)
             | Screen::BuildHistory(_) => self
@@ -241,6 +244,7 @@ impl App {
             || self.overview.actions_menu_open
             || self.overview.journal_history.menu_open()
             || history
+            || matches!(self.screen, Screen::ConfirmJournalDeletion { .. })
             || matches!(self.screen, Screen::StoreMaintenance)
             || cache
             || matches!(&self.screen, Screen::Settings(state) if !state.saving())
@@ -455,6 +459,11 @@ impl App {
             Message::ArchivedJournalLoaded(request, lines) => {
                 self.overview.journal_history.log_loaded(request, lines);
             }
+            Message::ArchivedJournalDeleted(result) => {
+                if self.overview.journal_history.finish_deleting(result) {
+                    self.overview.close_archived_journal();
+                }
+            }
             Message::Overview(overview::Message::CopyJournal) => {
                 return self
                     .overview
@@ -462,6 +471,17 @@ impl App {
                     .map_or_else(Task::none, clipboard::write);
             }
             Message::Overview(overview::Message::ClearJournal) => self.overview.clear_journal(),
+            Message::Overview(overview::Message::DeleteArchivedJournal)
+                if matches!(self.screen, Screen::Overview) =>
+            {
+                return self.request_journal_deletion();
+            }
+            Message::ConfirmJournalDeletion => {
+                if let Screen::ConfirmJournalDeletion { request, .. } = self.screen {
+                    self.screen = Screen::Overview;
+                    return self.delete_archived_journal(request);
+                }
+            }
             Message::Overview(overview::Message::SelectText(target, action)) => {
                 return self
                     .overview
@@ -501,7 +521,9 @@ impl App {
                     self.overview.actions_menu_open = false;
                     self.overview.journal_history.dismiss_menu();
                 }
-                Screen::StoreMaintenance => self.screen = Screen::Overview,
+                Screen::StoreMaintenance | Screen::ConfirmJournalDeletion { .. } => {
+                    self.screen = Screen::Overview;
+                }
                 Screen::BuildHistory(_) => {
                     return self.update_history(build_history::Message::Dismiss);
                 }
@@ -517,7 +539,9 @@ impl App {
                     || matches!(&self.screen, Screen::CacheSettings(state) if !state.busy())
                     || matches!(
                         self.screen,
-                        Screen::BuildHistory(_) | Screen::StoreMaintenance
+                        Screen::BuildHistory(_)
+                            | Screen::StoreMaintenance
+                            | Screen::ConfirmJournalDeletion { .. }
                     )
                 {
                     return if reverse {
@@ -545,6 +569,7 @@ impl App {
             | Message::Overview(overview::Message::OpenStoreMaintenance)
             | Message::Overview(overview::Message::OpenBuildHistory)
             | Message::Overview(overview::Message::OpenJournalHistory)
+            | Message::Overview(overview::Message::DeleteArchivedJournal)
             | Message::Overview(overview::Message::SelectJournalHistory(_)) => {}
         }
         Task::none()

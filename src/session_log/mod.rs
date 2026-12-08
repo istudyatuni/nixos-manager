@@ -10,7 +10,7 @@ use std::{
 };
 
 use chrono::{DateTime, Local, Utc};
-use rustix::fs::{FlockOperation, flock};
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
@@ -21,6 +21,40 @@ pub mod retention;
 
 fn directory() -> io::Result<PathBuf> {
     Ok(state_directory()?.join("logs"))
+}
+
+fn remove_session(history_path: &Path) -> io::Result<()> {
+    let log_path = history_path.with_extension("log");
+    let log = fs::symlink_metadata(&log_path).and_then(|metadata| {
+        if !metadata.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        open(
+            &log_path,
+            OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .map_err(Into::into)
+    });
+    // Keep the session locked until both files are removed.
+    let _locked_log = match log {
+        Ok(log) => {
+            flock(&log, FlockOperation::NonBlockingLockExclusive)?;
+            remove_if_present(&log_path)?;
+            Some(log)
+        }
+        // A previous attempt may have removed the log before removing its metadata.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    remove_if_present(history_path)
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]

@@ -21,6 +21,15 @@ impl App {
     pub fn view(&self) -> Element<'_, Message> {
         let dialog = match &self.screen {
             Screen::Overview => None,
+            Screen::ConfirmJournalDeletion {
+                actions, errors, ..
+            } => Some(overview::deletion_confirmation(
+                &self.i18n,
+                *actions,
+                *errors,
+                Message::DismissDialog,
+                Message::ConfirmJournalDeletion,
+            )),
             Screen::StoreMaintenance => Some(
                 self.store_maintenance
                     .view(&self.i18n)

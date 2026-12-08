@@ -26,8 +26,16 @@ pub fn dialog<'a, Message: Clone + 'a>(
     content: impl Fn() -> Element<'a, Message> + 'a,
     dismiss: Option<Message>,
 ) -> Element<'a, Message> {
+    dialog_with_width(DIALOG_WIDTH, content, dismiss)
+}
+
+pub fn dialog_with_width<'a, Message: Clone + 'a>(
+    max_width: f32,
+    content: impl Fn() -> Element<'a, Message> + 'a,
+    dismiss: Option<Message>,
+) -> Element<'a, Message> {
     responsive(move |size| {
-        let width = DIALOG_WIDTH.min(size.width);
+        let width = max_width.min(size.width);
         let panel = container(Element::new(FitHeight(content())))
             .width(width)
             .padding(spacing::XL)

@@ -6,6 +6,11 @@ pub mod store_clean;
 
 pub enum Screen {
     Overview,
+    ConfirmJournalDeletion {
+        request: u64,
+        actions: usize,
+        errors: usize,
+    },
     StoreMaintenance,
     BuildHistory(build_history::State),
     CacheSettings(Box<cache_settings::State>),

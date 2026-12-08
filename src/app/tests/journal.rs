@@ -8,7 +8,7 @@ use iced::{
 
 use super::support::{Labels, boot_with_cache, headless, layout};
 use crate::{
-    app::Message,
+    app::{App, Message},
     command_runner::LogLine,
     session_log::archive,
     ui::{icon, screens::overview::Message as Overview},
@@ -19,11 +19,11 @@ async fn journal_history_opens_from_the_header_and_keeps_live_output() -> io::Re
     let directory = tempfile::tempdir()?;
     let path = directory.path();
     for (name, archived_date, actions) in [
-        ("old", "2000-01-01T00:00:00Z", "[]"),
+        ("old", "2000-01-01T00:00:00Z", r#"[{"action":"build"}]"#),
         (
             "new",
             "2000-01-02T00:00:00Z",
-            r#"[{"action":"clean","failed":true}]"#,
+            r#"[{"action":"build"},{"action":"clean","failed":true}]"#,
         ),
     ] {
         fs::write(
@@ -192,5 +192,96 @@ async fn journal_history_opens_from_the_header_and_keeps_live_output() -> io::Re
         app.overview.journal_text().as_deref(),
         Some("live before\nlive during archive")
     );
+
+    let _ = app.update(Message::Overview(Overview::OpenJournalHistory));
+    let sessions = archive::list(Some(&current))?;
+    let output = sessions[0].read()?;
+    let _ = app.update(Message::JournalHistoryListed(3, Some(sessions)));
+    let _ = app.update(Message::Overview(Overview::SelectJournalHistory(0)));
+    let _ = app.update(Message::ArchivedJournalLoaded(4, Some(output)));
+    let click_label = |app: &App, label: &str| {
+        let mut messages = Vec::new();
+        let mut view = app.view();
+        let (mut tree, node, labels) = layout(&mut view, &renderer, size);
+        let bounds = labels.bounds(label);
+        for event in &click {
+            view.as_widget_mut().update(
+                &mut tree,
+                event,
+                Layout::new(&node),
+                mouse::Cursor::Available(bounds.center()),
+                &renderer,
+                &mut clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &viewport,
+            );
+        }
+        assert_eq!(messages.len(), 1);
+        messages.pop().unwrap()
+    };
+    let request = click_label(&app, icon::glyph("trash"));
+    assert!(matches!(
+        request,
+        Message::Overview(Overview::DeleteArchivedJournal)
+    ));
+    assert_eq!(app.update(request.clone()).units(), 0);
+    let count_label = |key, count| {
+        let mut args = FluentArgs::new();
+        args.set("count", count);
+        app.i18n.with_args(key, &args)
+    };
+    let two_actions = count_label("overview-journal-delete-actions", 2);
+    let one_action = count_label("overview-journal-delete-actions", 1);
+    let one_error = count_label("overview-journal-history-errors", 1);
+    {
+        let (_, _, labels) = layout(&mut app.view(), &renderer, size);
+        let title = labels.bounds("Delete logs?");
+        let actions = labels.bounds(&two_actions);
+        let errors = labels.bounds(&one_error);
+        assert!(title.y + title.height <= actions.y);
+        assert!(actions.y + actions.height <= errors.y);
+        assert!(labels.containers.iter().any(|panel| {
+            panel.width == 320.0
+                && panel.contains(title.center())
+                && panel.contains(errors.center())
+        }));
+    }
+    let cancel = click_label(&app, "Cancel");
+    assert!(matches!(cancel, Message::DismissDialog));
+    assert_eq!(app.update(cancel).units(), 0);
+    assert_eq!(app.update(Message::ConfirmJournalDeletion).units(), 0);
+    assert_eq!(app.overview.journal_text().as_deref(), archived);
+
+    assert_eq!(app.update(request.clone()).units(), 0);
+    let confirm = click_label(&app, "Delete");
+    assert!(matches!(confirm, Message::ConfirmJournalDeletion));
+    assert!(app.update(confirm).units() > 0);
+    let _ = app.update(Message::ArchivedJournalDeleted(Err(
+        io::ErrorKind::WouldBlock,
+    )));
+    assert_eq!(app.overview.journal_text().as_deref(), archived);
+    assert_eq!(app.update(request.clone()).units(), 0);
+    assert!(app.update(Message::ConfirmJournalDeletion).units() > 0);
+    let _ = app.update(Message::ArchivedJournalDeleted(Ok(())));
+    assert_eq!(
+        app.overview.journal_text().as_deref(),
+        Some("live before\nlive during archive")
+    );
+
+    let _ = app.update(Message::Overview(Overview::OpenJournalHistory));
+    let sessions = archive::list(Some(&current))?;
+    let _ = app.update(Message::JournalHistoryListed(5, Some(sessions)));
+    let _ = app.update(Message::Overview(Overview::SelectJournalHistory(1)));
+    assert_eq!(app.update(request.clone()).units(), 0);
+    let (_, _, labels) = layout(&mut app.view(), &renderer, size);
+    assert!(labels.contains(&one_action));
+    assert!(!labels.contains("Errors:"));
+    let _ = app.update(Message::DismissDialog);
+
+    let _ = app.update(Message::Overview(Overview::OpenJournalHistory));
+    let sessions = archive::list(Some(&current))?;
+    let _ = app.update(Message::JournalHistoryListed(7, Some(sessions)));
+    let _ = app.update(Message::Overview(Overview::SelectJournalHistory(2)));
+    assert!(app.update(request).units() > 0);
     Ok(())
 }

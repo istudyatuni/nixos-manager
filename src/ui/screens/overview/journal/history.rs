@@ -1,8 +1,10 @@
+use std::io;
+
 use chrono::{DateTime, Utc};
 use fluent_bundle::FluentArgs;
 use iced::{
     Center, Element, Fill, Right, padding,
-    widget::{column, container, row, scrollable, text},
+    widget::{button, column, container, row, scrollable, space, text},
 };
 
 use super::{Message, Output};
@@ -12,6 +14,7 @@ use crate::{
     session_log::archive::Session,
     ui::{
         components::{icon, icon_button, menu, popup},
+        modal,
         style::{buttons, colors, containers, spacing},
     },
 };
@@ -32,6 +35,7 @@ struct Selection {
     request: u64,
     session: Session,
     log: Load<Output>,
+    deletion_error: Option<io::ErrorKind>,
 }
 
 #[derive(Default)]
@@ -39,6 +43,7 @@ pub struct State {
     request: u64,
     menu: Option<(u64, Load<Vec<Session>>)>,
     selection: Option<Selection>,
+    deleting: Option<Session>,
 }
 
 impl State {
@@ -75,6 +80,7 @@ impl State {
             request: self.request,
             session: session.clone(),
             log: Load::Pending,
+            deletion_error: None,
         });
         Some((self.request, session))
     }
@@ -89,6 +95,53 @@ impl State {
 
     pub fn close(&mut self) {
         self.selection = None;
+    }
+
+    pub fn deletion_target(&self) -> Option<(u64, &Session)> {
+        let selection = self.selection.as_ref()?;
+        self.deleting
+            .is_none()
+            .then_some((selection.request, &selection.session))
+    }
+
+    pub fn start_deleting(&mut self, request: u64) -> Option<Session> {
+        if self.deleting.is_some() {
+            return None;
+        }
+        let selection = self
+            .selection
+            .as_mut()
+            .filter(|selection| selection.request == request)?;
+        selection.deletion_error = None;
+        let session = selection.session.clone();
+        self.deleting = Some(session.clone());
+        self.dismiss_menu();
+        Some(session)
+    }
+
+    pub fn finish_deleting(&mut self, result: Result<(), io::ErrorKind>) -> bool {
+        let Some(deleting) = self.deleting.take() else {
+            return false;
+        };
+        if result.is_ok() {
+            self.dismiss_menu();
+        }
+        let Some(selection) = self
+            .selection
+            .as_mut()
+            .filter(|selection| selection.session.same_file(&deleting))
+        else {
+            return false;
+        };
+        selection.deletion_error = result.err();
+        result.is_ok()
+    }
+
+    pub(super) fn deletion_error(&self) -> Option<&'static str> {
+        Some(match self.selection.as_ref()?.deletion_error? {
+            io::ErrorKind::WouldBlock => "overview-journal-history-delete-active",
+            _ => "overview-journal-history-delete-error",
+        })
     }
 
     pub fn is_viewing(&self) -> bool {
@@ -167,6 +220,55 @@ impl State {
     }
 }
 
+pub(crate) fn deletion_confirmation<'a, AppMessage: Clone + 'a>(
+    i18n: &'a I18n,
+    actions: usize,
+    errors: usize,
+    cancel: AppMessage,
+    delete: AppMessage,
+) -> Element<'a, AppMessage> {
+    const WIDTH: f32 = 320.0;
+    let dismiss = cancel.clone();
+    modal::dialog_with_width(
+        WIDTH,
+        move || {
+            column![
+                column![
+                    text(i18n.text("overview-journal-delete-confirm")).size(22),
+                    text(count_label(
+                        i18n,
+                        "overview-journal-delete-actions",
+                        actions
+                    ))
+                    .size(14)
+                    .color(colors::TEXT_MUTED),
+                ]
+                .push((errors > 0).then(|| {
+                    text(count_label(i18n, "overview-journal-history-errors", errors))
+                        .size(14)
+                        .color(colors::DANGER)
+                }))
+                .spacing(spacing::SM),
+                row![
+                    space().width(Fill),
+                    button(text(i18n.text("overview-journal-delete-cancel")))
+                        .padding([7, 12])
+                        .style(buttons::secondary)
+                        .on_press(cancel.clone()),
+                    button(text(i18n.text("overview-journal-delete-confirm-button")))
+                        .padding([7, 12])
+                        .style(buttons::danger)
+                        .on_press(delete.clone()),
+                ]
+                .spacing(spacing::MD),
+            ]
+            .spacing(spacing::LG)
+            .into()
+        },
+        Some(dismiss),
+    )
+}
+
 fn menu_panel<'a>(
     i18n: &I18n,
     load: &Load<Vec<Session>>,
@@ -190,12 +292,14 @@ fn menu_panel<'a>(
                 ]
                 .spacing(spacing::SM);
                 if session.errors > 0 {
-                    let mut args = FluentArgs::new();
-                    args.set("count", session.errors);
                     label = label.push(
-                        text(i18n.with_args("overview-journal-history-errors", &args))
-                            .size(12)
-                            .color(colors::DANGER),
+                        text(count_label(
+                            i18n,
+                            "overview-journal-history-errors",
+                            session.errors,
+                        ))
+                        .size(12)
+                        .color(colors::DANGER),
                     );
                 }
                 menu::item(
@@ -217,6 +321,12 @@ fn menu_panel<'a>(
         .padding(spacing::MD)
         .style(containers::card)
         .into()
+}
+
+fn count_label(i18n: &I18n, key: &str, count: usize) -> String {
+    let mut args = FluentArgs::new();
+    args.set("count", count);
+    i18n.with_args(key, &args)
 }
 
 fn local_date(i18n: &I18n, key: &str, date: DateTime<Utc>) -> String {

@@ -1,15 +1,10 @@
-use std::{
-    fs::{self, OpenOptions},
-    io,
-    os::unix::fs::OpenOptionsExt,
-    path::Path,
-};
+use std::{fs::OpenOptions, io, os::unix::fs::OpenOptionsExt, path::Path};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use rustix::fs::{FlockOperation, flock};
 use serde::Deserialize;
 
-use super::directory;
+use super::{directory, remove_session};
 use crate::config::{LogRetention, prepare_json, read_json};
 
 pub fn clean(retention: LogRetention) -> io::Result<()> {
@@ -63,7 +58,15 @@ fn clean_in(directory: &Path, retention: LogRetention, now: DateTime<Utc>) -> io
             continue;
         };
         if days == 0 || now - session.datetime >= age {
-            remove_session(&history_path)?;
+            match remove_session(&history_path) {
+                Ok(()) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::InvalidData
+                    ) => {}
+                Err(error) => return Err(error),
+            }
         }
     }
     prepare_json(directory, &now)?.persist(marker)?;
@@ -75,30 +78,9 @@ struct SessionDate {
     datetime: DateTime<Utc>,
 }
 
-fn remove_session(history_path: &Path) -> io::Result<()> {
-    let log_path = history_path.with_extension("log");
-    // Hold lock until both files are removed.
-    let _session_lock = match fs::symlink_metadata(&log_path) {
-        Ok(metadata) if !metadata.is_file() => return Ok(()),
-        Ok(_) => {
-            let log = OpenOptions::new().write(true).open(&log_path)?;
-            match flock(&log, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => fs::remove_file(log_path)?,
-                Err(error) if error == rustix::io::Errno::WOULDBLOCK => return Ok(()),
-                Err(error) => return Err(error.into()),
-            }
-            Some(log)
-        }
-        // A previous cleanup may have removed the log before removing its metadata.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    fs::remove_file(history_path)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
+    use std::fs::{self, File};
 
     use super::*;
 
@@ -141,6 +123,7 @@ mod tests {
             assert!(directory.join("other").with_extension(extension).exists());
         }
 
+        flock(active.log.get_ref(), FlockOperation::Unlock)?;
         drop(active);
         clean_in(
             directory,

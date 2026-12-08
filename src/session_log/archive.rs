@@ -6,7 +6,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 
-use super::{CommandFailure, History, directory};
+use super::{CommandFailure, History, directory, remove_session};
 use crate::{
     command_runner::{COMMAND_PROMPT, LogLine},
     config::read_json,
@@ -16,6 +16,7 @@ use crate::{
 pub struct Session {
     history_path: PathBuf,
     pub datetime: DateTime<Utc>,
+    pub actions: usize,
     pub errors: usize,
 }
 
@@ -43,6 +44,7 @@ pub fn list(current: Option<&Path>) -> io::Result<Vec<Session>> {
             sessions.push(Session {
                 history_path,
                 datetime: history.datetime,
+                actions: history.actions_history.len(),
                 errors: history
                     .actions_history
                     .iter()
@@ -62,6 +64,10 @@ pub fn list(current: Option<&Path>) -> io::Result<Vec<Session>> {
 impl Session {
     pub fn same_file(&self, other: &Self) -> bool {
         self.history_path == other.history_path
+    }
+
+    pub fn remove(&self) -> io::Result<()> {
+        remove_session(&self.history_path)
     }
 
     pub fn read(&self) -> io::Result<Vec<LogLine>> {
@@ -106,7 +112,41 @@ fn is_log_file(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use rustix::fs::{FlockOperation, flock};
+
     use super::*;
+
+    #[test]
+    fn removes_only_the_requested_unlocked_session() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let datetime = "2000-01-01T00:00:00Z".parse().unwrap();
+        let current = super::super::Files::open(directory.path(), datetime)?;
+        let archived = super::super::Files::open(directory.path(), datetime)?;
+        let sessions = list(Some(&current.history_path))?;
+        let [session] = sessions.as_slice() else {
+            panic!("expected one archived session");
+        };
+        let history_path = archived.history_path.clone();
+        let log_path = history_path.with_extension("log");
+
+        assert_eq!(
+            session.remove().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(history_path.is_file());
+        assert!(log_path.is_file());
+
+        flock(archived.log.get_ref(), FlockOperation::Unlock)?;
+        drop(archived);
+        session.remove()?;
+        session.remove()?;
+        assert!(!log_path.exists());
+        assert!(!history_path.exists());
+        assert!(current.history_path.is_file());
+        assert!(current.history_path.with_extension("log").is_file());
+        assert!(list(Some(&current.history_path))?.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn reads_complete_sessions_in_date_order_and_marks_failed_output() -> io::Result<()> {
@@ -139,6 +179,7 @@ mod tests {
         let [new, old] = &sessions[..] else {
             panic!("expected two complete logs");
         };
+        assert_eq!((new.actions, old.actions), (4, 0));
         assert_eq!((new.errors, old.errors), (3, 0));
         assert!(new.datetime > old.datetime);
         let lines = new.read()?;

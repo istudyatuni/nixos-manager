@@ -20,7 +20,7 @@ use crate::{
 mod journal;
 mod selection;
 
-pub(crate) use journal::rebuild_status;
+pub(crate) use journal::{history::deletion_confirmation, rebuild_status};
 pub use selection::State;
 
 const CARD_WIDTH: f32 = 560.0;
@@ -49,6 +49,7 @@ pub enum Message {
     CloseArchivedJournal,
     CopyJournal,
     ClearJournal,
+    DeleteArchivedJournal,
     SelectText(selection::Target, text_editor::Action),
 }
 
