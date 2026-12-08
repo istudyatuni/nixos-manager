@@ -507,6 +507,12 @@ async fn expanded_journal_uses_the_available_height_in_a_narrow_window() {
     let (output, _) = labels.scroll_viewport.expect("scrollable journal output");
     let padding = crate::ui::style::spacing::LG * 2.0;
     assert!((output.y + output.height + padding - size.height).abs() < 1.0);
+
+    let low_window = Size::new(size.width, 490.0);
+    let (_, _, labels) = layout(&mut app.view(), &renderer, low_window);
+    let (output, _) = labels.scroll_viewport.expect("scrollable journal output");
+    assert!(output.height >= 230.0);
+    assert!(output.y + output.height + padding > low_window.height);
 }
 
 #[tokio::test]

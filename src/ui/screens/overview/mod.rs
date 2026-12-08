@@ -26,8 +26,8 @@ pub use selection::State;
 const CARD_WIDTH: f32 = 560.0;
 const OUTPUT_WIDTH: f32 = CARD_WIDTH * 2.0;
 const COMPACT_WIDTH: f32 = 520.0;
-const COMPACT_HEIGHT: f32 = 400.0;
-const COMPACT_JOURNAL_HEIGHT: f32 = 224.0;
+const COMPACT_HEIGHT: f32 = 460.0;
+const COMPACT_JOURNAL_HEIGHT: f32 = 300.0;
 
 #[derive(Clone)]
 pub enum Message {
