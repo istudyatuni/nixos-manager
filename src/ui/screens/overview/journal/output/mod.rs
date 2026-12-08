@@ -25,6 +25,10 @@ pub struct Output {
 }
 
 impl Output {
+    pub fn is_search_open(&self) -> bool {
+        self.log.borrow().search.is_some()
+    }
+
     pub fn search_info(&self) -> Option<(String, usize, usize)> {
         let log = self.log.borrow();
         let search = log.search.as_ref()?;

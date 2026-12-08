@@ -431,6 +431,43 @@ async fn compact_overview_keeps_actions_menu_to_the_left_of_download() {
 }
 
 #[tokio::test]
+async fn journal_search_button_opens_and_closes_search() {
+    let mut app = boot_with_cache(Ok(None));
+    let renderer = headless().await;
+    let size = Size::new(800.0, 540.0);
+    let viewport = Rectangle::with_size(size);
+
+    for search_open in [true, false] {
+        let mut view = app.view();
+        let (mut tree, node, labels) = layout(&mut view, &renderer, size);
+        let cursor = mouse::Cursor::Available(labels.bounds(icon::glyph("search")).center());
+        let mut messages = Vec::new();
+        for event in [
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            view.as_widget_mut().update(
+                &mut tree,
+                &Event::Mouse(event),
+                Layout::new(&node),
+                cursor,
+                &renderer,
+                &mut clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &viewport,
+            );
+        }
+        drop(view);
+
+        assert_eq!(messages.len(), 1);
+        let _ = app.update(messages.pop().unwrap());
+        let (_, _, labels) = layout(&mut app.view(), &renderer, size);
+        assert_eq!(labels.inputs.len(), usize::from(search_open));
+        assert!(app.overview.journal_expanded);
+    }
+}
+
+#[tokio::test]
 async fn shift_enter_navigates_backward_in_journal_search() {
     use crate::{command_runner::LogLine, ui::screens::overview::SearchAction};
     use iced::{

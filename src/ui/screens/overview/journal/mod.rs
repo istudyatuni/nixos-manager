@@ -25,15 +25,9 @@ pub fn view<'a>(
     interrupt: Option<&Interrupt>,
     state: &'a State,
 ) -> Element<'a, Message> {
-    let has_journal = state.has_journal();
-    let mut content = column![controls(
-        i18n,
-        interrupt,
-        state.journal_expanded,
-        has_journal
-    )]
-    .width(Fill)
-    .spacing(spacing::MD);
+    let mut content = column![controls(i18n, interrupt, state)]
+        .width(Fill)
+        .spacing(spacing::MD);
 
     if let Some(run) = run {
         let (message, color) = rebuild_status(i18n, run);
@@ -55,13 +49,8 @@ pub fn view<'a>(
         .into()
 }
 
-fn controls<'a>(
-    i18n: &I18n,
-    interrupt: Option<&Interrupt>,
-    expanded: bool,
-    has_journal: bool,
-) -> Element<'a, Message> {
-    let (toggle_label, arrow, top_padding) = if expanded {
+fn controls<'a>(i18n: &I18n, interrupt: Option<&Interrupt>, state: &State) -> Element<'a, Message> {
+    let (toggle_label, arrow, top_padding) = if state.journal_expanded {
         ("overview-hide-journal", icon::chevron_up(), 0)
     } else {
         // Lower the down chevron slightly so it looks centered in the button.
@@ -83,11 +72,17 @@ fn controls<'a>(
         )
     });
 
+    let (search_label, search_action) = if state.journal.is_search_open() {
+        ("overview-search-close", SearchAction::Close)
+    } else {
+        ("overview-search-journal", SearchAction::Open)
+    };
+    let has_journal = state.has_journal();
     let log_actions = row![
         icon_button::view(
             icon::search(),
-            i18n.text("overview-search-journal"),
-            Some(Message::SearchJournal(SearchAction::Open)),
+            i18n.text(search_label),
+            Some(Message::SearchJournal(search_action)),
             buttons::secondary,
         ),
         icon_button::view(
