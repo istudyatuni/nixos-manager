@@ -259,7 +259,7 @@ fn result_view<'a>(i18n: &I18n, operation: Operation, outcome: &Outcome) -> Elem
             let mut args = FluentArgs::new();
             args.set("size", format_size(i18n, *bytes));
             return row![
-                text(i18n.with_args("store-estimate-result", &args)),
+                text(i18n.with_args("store-estimate-result", &args)).color(colors::PURPLE),
                 popup::help(i18n.text("store-estimate-help")),
             ]
             .align_y(Center)
