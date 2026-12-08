@@ -468,6 +468,46 @@ async fn journal_search_button_opens_and_closes_search() {
 }
 
 #[tokio::test]
+async fn ctrl_f_opens_search_when_journal_is_collapsed() {
+    use iced::{advanced::subscription, event, futures::StreamExt, keyboard, window};
+
+    let mut app = boot_with_cache(Ok(None));
+    assert!(!app.overview.journal_expanded);
+
+    let key = keyboard::Key::Character("f".into());
+    let interaction = subscription::Event::Interaction {
+        window: window::Id::unique(),
+        event: Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyF),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::CTRL,
+            text: None,
+            repeat: false,
+        }),
+        status: event::Status::Ignored,
+    };
+    let messages: Vec<_> = iced::futures::stream::select_all(
+        subscription::into_recipes(app.subscription())
+            .into_iter()
+            .map(|recipe| {
+                recipe.stream(Box::pin(iced::futures::stream::iter([interaction.clone()])))
+            }),
+    )
+    .collect()
+    .await;
+    let [message] = <[Message; 1]>::try_from(messages)
+        .unwrap_or_else(|_| panic!("expected one message from Ctrl+F"));
+
+    let _ = app.update(message);
+    assert!(app.overview.journal_expanded);
+    let renderer = headless().await;
+    let (_, _, labels) = layout(&mut app.view(), &renderer, Size::new(800.0, 540.0));
+    assert_eq!(labels.inputs.len(), 1);
+}
+
+#[tokio::test]
 async fn shift_enter_navigates_backward_in_journal_search() {
     use crate::{command_runner::LogLine, ui::screens::overview::SearchAction};
     use iced::{

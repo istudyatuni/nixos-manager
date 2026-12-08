@@ -247,7 +247,7 @@ impl App {
                     _ => None,
                 }),
             ])
-        } else if matches!(self.screen, Screen::Overview) && self.overview.journal_expanded {
+        } else if matches!(self.screen, Screen::Overview) {
             Subscription::batch([
                 close,
                 event::listen_with(|event, _, _| {
