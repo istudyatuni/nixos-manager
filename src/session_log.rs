@@ -9,7 +9,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use chrono::Local;
+use chrono::{DateTime, Local, Utc};
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
@@ -182,8 +182,9 @@ impl SessionLog {
     }
 }
 
-#[derive(Default, Serialize)]
+#[derive(Serialize)]
 struct History {
+    datetime: DateTime<Utc>,
     actions_history: Vec<ActionRecord>,
 }
 
@@ -208,13 +209,19 @@ struct Files {
 impl Files {
     fn open(directory: &Path) -> io::Result<Self> {
         fs::create_dir_all(directory)?;
-        let timestamp = Local::now().format("%Y-%m-%d_%H-%M-%S%.3f");
+        let datetime = Utc::now();
+        let timestamp = datetime
+            .with_timezone(&Local)
+            .format("%Y-%m-%d_%H-%M-%S%.3f");
         let log = tempfile::Builder::new()
             .prefix(&format!("{timestamp}-"))
             .suffix(".log")
             .tempfile_in(directory)?;
         let history_path = log.path().with_extension("json");
-        let history = History::default();
+        let history = History {
+            datetime,
+            actions_history: Vec::new(),
+        };
         prepare_json(directory, &history)?.persist_noclobber(&history_path)?;
         let (log, _) = match log.keep() {
             Ok(log) => log,
@@ -387,8 +394,25 @@ mod tests {
                 let log = fs::read_to_string(&path)?;
                 let history: Value =
                     serde_json::from_slice(&fs::read(path.with_extension("json"))?)?;
+                let datetime = history["datetime"].as_str().unwrap();
+                assert!(datetime.ends_with('Z'));
+                let timestamp = datetime
+                    .parse::<DateTime<Utc>>()
+                    .unwrap()
+                    .with_timezone(&Local)
+                    .format("%Y-%m-%d_%H-%M-%S%.3f");
+                assert!(
+                    path.file_name()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .starts_with(&format!("{timestamp}-"))
+                );
                 if log.is_empty() {
-                    assert_eq!(history, json!({ "actions_history": [] }));
+                    assert_eq!(
+                        history,
+                        json!({ "datetime": datetime, "actions_history": [] })
+                    );
                 } else {
                     assert!(log.starts_with("$ printf "));
                     assert!(log.contains("\n***\ninterleaved\nother line\nfailed output\nmore failed output\nanother build\n"));
@@ -398,6 +422,7 @@ mod tests {
                     assert_eq!(
                         history,
                         json!({
+                            "datetime": datetime,
                             "actions_history": [
                                 {
                                     "action": "build", "failed": true,
