@@ -15,6 +15,7 @@ use url::Url;
 use crate::{
     command_runner::{CommandRunner, OutputError},
     config::{self, CONFIG_DIRECTORY},
+    session_log::FailureReason,
 };
 
 mod token;
@@ -199,6 +200,21 @@ pub struct Failure {
 }
 
 impl Failure {
+    pub fn reason(&self) -> FailureReason {
+        match self.kind {
+            FailureKind::Launch => FailureReason::CommandLaunchFailed,
+            FailureKind::Timeout => FailureReason::CommandTimedOut,
+            FailureKind::AccessDenied => FailureReason::CacheAccessDenied,
+            FailureKind::ConfigWrite => FailureReason::CacheConfigWriteFailed,
+            FailureKind::MetadataWrite if self.stage == Stage::Prepare => {
+                FailureReason::CacheMetadataPrepareFailed
+            }
+            FailureKind::MetadataWrite => FailureReason::CacheMetadataWriteFailed,
+            FailureKind::VerificationSetup => FailureReason::CacheVerificationSetupFailed,
+            FailureKind::Cli => FailureReason::CommandFailed,
+        }
+    }
+
     pub fn may_have_applied(self) -> bool {
         matches!(self.stage, Stage::ApplyCache | Stage::Save)
             || (self.stage == Stage::ApplyLogin && self.kind != FailureKind::Launch)

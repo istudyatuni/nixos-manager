@@ -26,10 +26,38 @@ pub enum Action {
     UpdateCache,
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureReason {
+    RepositoryPathError,
+    NotRepository,
+    InvalidRepositoryOrigin,
+    RepositoryHasLocalChanges,
+    RepositoryRevisionMismatch,
+    BuildResultInvalid,
+    BuildHistoryWriteFailed,
+    RebuildFailed,
+    CacheMetadataPrepareFailed,
+    CacheMetadataWriteFailed,
+    CacheMetadataRemoveFailed,
+    CacheVerificationSetupFailed,
+    CacheConfigWriteFailed,
+    CacheAccessDenied,
+    CommandNotFound,
+    CommandLaunchFailed,
+    CommandWaitFailed,
+    CommandTimedOut,
+    CommandFailed,
+}
+
 enum Entry {
     Line(String, Option<CommandLog>),
     Action(Action, oneshot::Sender<ActionId>),
-    FailedActions(Vec<ActionId>, Option<CommandLog>),
+    FailedActions {
+        ids: Vec<ActionId>,
+        command: Option<CommandLog>,
+        reason: FailureReason,
+    },
     Finish,
 }
 
@@ -76,9 +104,21 @@ impl LogSender {
         id.await.ok()
     }
 
-    pub async fn fail_actions(&self, ids: Vec<ActionId>, command: Option<CommandLog>) {
+    pub async fn fail_actions(
+        &self,
+        ids: Vec<ActionId>,
+        command: Option<CommandLog>,
+        reason: FailureReason,
+    ) {
         if !ids.is_empty() {
-            let _ = self.0.send(Entry::FailedActions(ids, command)).await;
+            let _ = self
+                .0
+                .send(Entry::FailedActions {
+                    ids,
+                    command,
+                    reason,
+                })
+                .await;
         }
     }
 }
@@ -131,6 +171,8 @@ struct ActionRecord {
     failed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     log_lines: Vec<LineRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failed_reason: Option<FailureReason>,
 }
 
 struct Files {
@@ -183,16 +225,22 @@ impl Files {
                         action,
                         failed: false,
                         log_lines: Vec::new(),
+                        failed_reason: None,
                     });
                     let _ = started.send(id);
                     self.write_history()?;
                 }
-                Entry::FailedActions(ids, command) => {
+                Entry::FailedActions {
+                    ids,
+                    command,
+                    reason,
+                } => {
                     let ranges = command.map_or_else(Vec::new, |command| command.ranges());
                     for id in ids {
                         let record = &mut self.history.actions_history[id.0];
                         record.failed = true;
                         record.log_lines.clone_from(&ranges);
+                        record.failed_reason = ranges.is_empty().then_some(reason);
                     }
                     self.write_history()?;
                 }
@@ -216,7 +264,7 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command_runner::CommandRunner;
+    use crate::{command_runner::CommandRunner, config::Config, git};
     use serde_json::{Value, json};
     use tokio::{process::Command, runtime};
 
@@ -230,6 +278,12 @@ mod tests {
         let mut runner = CommandRunner::new(sender)
             .with_session_log(Some(first.sender()))
             .with_secret("test-secret".into());
+        let invalid_parent = path.join("file");
+        fs::write(&invalid_parent, "")?;
+        let config = Config {
+            path: invalid_parent.join("repo"),
+            ..Config::default()
+        };
         runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
@@ -250,18 +304,28 @@ mod tests {
                     .await;
                 let boot = runner.start_action(Action::Boot).await;
                 let activate = runner.start_action(Action::Activate).await;
-                runner.fail_actions([boot, activate], None).await;
+                runner
+                    .fail_actions(
+                        [boot, activate],
+                        None,
+                        FailureReason::BuildHistoryWriteFailed,
+                    )
+                    .await;
                 drop(journal);
                 let _ = runner
                     .track_action(
                         Action::Rollback,
                         |_| async { Err::<(), _>(()) },
-                        Result::is_err,
+                        |result| result.is_err().then_some(FailureReason::RebuildFailed),
                     )
                     .await;
                 runner.start_action(Action::Build).await;
                 runner
-                    .fail_actions([first_build], first_command.command_log())
+                    .fail_actions(
+                        [first_build],
+                        first_command.command_log(),
+                        FailureReason::CommandFailed,
+                    )
                     .await;
                 runner.log_output_line(b"another build").await;
                 let missing = path.join("missing-command");
@@ -269,7 +333,7 @@ mod tests {
                     .track_action(
                         Action::Estimate,
                         |runner| async move { runner.output(&mut Command::new(missing)).await },
-                        Result::is_err,
+                        |result| result.is_err().then_some(FailureReason::CommandNotFound),
                     )
                     .await
                     .unwrap_err();
@@ -282,10 +346,14 @@ mod tests {
                             command.args(["-c", "printf 'cleanup failed\\n' >&2; exit 1"]);
                             runner.output(&mut command).await.unwrap()
                         },
-                        |output| !output.status.success(),
+                        |output| (!output.status.success()).then_some(FailureReason::CommandFailed),
                     )
                     .await;
                 assert_eq!(output.status.code(), Some(1));
+                assert!(matches!(
+                    git::download(&runner, &config).await,
+                    Err(git::Error::Path)
+                ));
             });
         first.finish();
         second.finish();
@@ -313,9 +381,18 @@ mod tests {
                                     "action": "build", "failed": true,
                                     "log_lines": [{ "start": 1, "end": 2 }, { "start": 5, "end": 6 }]
                                 },
-                                { "action": "boot", "failed": true },
-                                { "action": "activate", "failed": true },
-                                { "action": "rollback", "failed": true },
+                                {
+                                    "action": "boot", "failed": true,
+                                    "failed_reason": "build_history_write_failed"
+                                },
+                                {
+                                    "action": "activate", "failed": true,
+                                    "failed_reason": "build_history_write_failed"
+                                },
+                                {
+                                    "action": "rollback", "failed": true,
+                                    "failed_reason": "rebuild_failed"
+                                },
                                 { "action": "build" },
                                 {
                                     "action": "estimate", "failed": true,
@@ -324,6 +401,10 @@ mod tests {
                                 {
                                     "action": "clean", "failed": true,
                                     "log_lines": [{ "start": 10, "end": 11 }]
+                                },
+                                {
+                                    "action": "download", "failed": true,
+                                    "failed_reason": "repository_path_error"
                                 }
                             ]
                         }),

@@ -2,7 +2,7 @@ use iced::Task;
 
 use crate::{
     attic,
-    session_log::Action,
+    session_log::{Action, FailureReason},
     ui::screens::{Screen, cache_settings},
 };
 
@@ -47,7 +47,7 @@ impl App {
                                 |runner| async move {
                                     attic::connect(home.as_deref(), runner, connection).await
                                 },
-                                Result::is_err,
+                                |result| result.as_ref().err().map(attic::Failure::reason),
                             )
                             .await
                     },
@@ -65,7 +65,13 @@ impl App {
                                 .is_ok_and(|result| result.is_ok())
                         };
                         runner
-                            .track_action(Action::UpdateCache, |_| forget, |succeeded| !succeeded)
+                            .track_action(
+                                Action::UpdateCache,
+                                |_| forget,
+                                |succeeded| {
+                                    (!succeeded).then_some(FailureReason::CacheMetadataRemoveFailed)
+                                },
+                            )
                             .await
                     },
                     Message::CacheForgotten,

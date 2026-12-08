@@ -11,7 +11,7 @@ use nixos_manager_apply_protocol::{
 };
 use tokio::{process::Command, sync::mpsc};
 
-use super::{Error, Event, PKEXEC, Step, action_failed, check_status, executable};
+use super::{Error, Event, PKEXEC, Step, action_failure_reason, check_status, executable};
 use crate::{
     command_runner::{CommandRunner, OutputError, RunningCommand},
     session_log::Action,
@@ -181,8 +181,10 @@ pub(super) async fn apply<F: Future<Output = ()> + Send>(
         check_status(status?)?;
         if sent { Ok(()) } else { Err(Error::WaitFailed) }
     });
-    if action_failed(&result) {
-        runner.fail_actions([boot, activation], command_log).await;
+    if let Some(reason) = action_failure_reason(&result) {
+        runner
+            .fail_actions([boot, activation], command_log, reason)
+            .await;
     }
     result
 }

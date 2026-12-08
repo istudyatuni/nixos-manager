@@ -17,7 +17,7 @@ use crate::{
     command_runner::{CommandRunner, RunError, RunningCommand},
     config::{Config, state_directory},
     git::{self, WorkingCopy},
-    session_log::Action,
+    session_log::{Action, FailureReason},
 };
 
 const PKEXEC: &str = "/run/wrappers/bin/pkexec";
@@ -362,7 +362,7 @@ async fn rebuild<F: Future<Output = ()> + Send>(
                 let interrupt = &mut *interrupt;
                 async move { build(&runner, session, selector, source, interrupt, emit).await }
             },
-            action_failed,
+            action_failure_reason,
         )
         .await;
     let result = match build_result {
@@ -530,8 +530,16 @@ fn check_status(status: std::process::ExitStatus) -> Result<(), Error> {
     }
 }
 
-fn action_failed<T>(result: &Result<T, Error>) -> bool {
-    matches!(result, Err(error) if !matches!(error, Error::Cancelled | Error::Interrupted))
+fn action_failure_reason<T>(result: &Result<T, Error>) -> Option<FailureReason> {
+    Some(match result.as_ref().err()? {
+        Error::Cancelled | Error::Interrupted => return None,
+        Error::Exited(_) => FailureReason::CommandFailed,
+        Error::LaunchFailed => FailureReason::CommandLaunchFailed,
+        Error::WaitFailed => FailureReason::CommandWaitFailed,
+        Error::BuildResult => FailureReason::BuildResultInvalid,
+        Error::History => FailureReason::BuildHistoryWriteFailed,
+        _ => FailureReason::RebuildFailed,
+    })
 }
 
 impl From<RunError> for Error {

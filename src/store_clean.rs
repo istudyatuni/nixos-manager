@@ -6,7 +6,7 @@ use tokio::{process::Command, sync::mpsc};
 
 use crate::{
     command_runner::{CommandRunner, RunError},
-    session_log::Action,
+    session_log::{Action, FailureReason},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -115,7 +115,9 @@ impl Operation {
                     self.run_command(&runner, self.command(), interrupt, interrupt_failed)
                         .await
                 },
-                |outcome| matches!(outcome, Outcome::Failed),
+                |outcome| {
+                    matches!(outcome, Outcome::Failed).then_some(FailureReason::CommandFailed)
+                },
             )
             .await
     }

@@ -19,7 +19,7 @@ use tokio::{
     sync::mpsc,
 };
 
-use crate::session_log::{Action, ActionId, CommandLog, LogSender};
+use crate::session_log::{Action, ActionId, CommandLog, FailureReason, LogSender};
 
 const INTERRUPT_CHAR: u8 = 3;
 pub const COMMAND_PROMPT: &str = "$ ";
@@ -102,9 +102,10 @@ impl CommandRunner {
         &self,
         ids: [Option<ActionId>; N],
         command: Option<CommandLog>,
+        reason: FailureReason,
     ) {
         if let Some(log) = &self.session_log {
-            log.fail_actions(ids.into_iter().flatten().collect(), command)
+            log.fail_actions(ids.into_iter().flatten().collect(), command, reason)
                 .await;
         }
     }
@@ -113,7 +114,7 @@ impl CommandRunner {
         &self,
         action: Action,
         operation: impl FnOnce(Self) -> F,
-        failed: impl FnOnce(&T) -> bool,
+        failure_reason: impl FnOnce(&T) -> Option<FailureReason>,
     ) -> T {
         let id = self.start_action(action).await;
         let failed_command = id.map(|_| Arc::new(Mutex::new(None)));
@@ -123,9 +124,9 @@ impl CommandRunner {
             ..self.clone()
         };
         let result = operation(runner).await;
-        if failed(&result) {
+        if let Some(reason) = failure_reason(&result) {
             let command = failed_command.and_then(|failure| failure.lock().unwrap().take());
-            self.fail_actions([id], command).await;
+            self.fail_actions([id], command, reason).await;
         }
         result
     }
