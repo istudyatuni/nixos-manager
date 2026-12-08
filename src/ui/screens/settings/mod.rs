@@ -1,5 +1,5 @@
 use std::{
-    num::NonZeroUsize,
+    num::{NonZeroU32, NonZeroUsize},
     path::{Path, PathBuf},
 };
 
@@ -12,8 +12,9 @@ use iced::{
 
 use crate::{
     config::{
-        CONFIG_DIRECTORY, Config, DEFAULT_REPO_PATH, MIN_LOG_LINE_LIMIT, RepositoryUrlError,
-        SaveError, display_repo_path, github_repository, valid_branch, valid_token,
+        CONFIG_DIRECTORY, Config, DEFAULT_REPO_PATH, LogRetention, MIN_LOG_LINE_LIMIT,
+        RepositoryUrlError, SaveError, display_repo_path, github_repository, valid_branch,
+        valid_token,
     },
     git::{self, Branch, RemoteBranchesError, RemoteRefs},
     i18n::{I18n, LanguagePreference},
@@ -29,11 +30,15 @@ mod general;
 mod repository_input;
 use repository_input::RepositoryInput;
 
+const DEFAULT_CUSTOM_LOG_RETENTION_DAYS: NonZeroU32 = NonZeroU32::new(30).unwrap();
+
 #[derive(Clone)]
 pub enum Message {
     LanguageChanged(LanguagePreference),
     ScaleChanged(u16),
     LogLineLimitChanged(String),
+    LogRetentionChanged(LogRetention),
+    LogRetentionDaysChanged(String),
     RepositoryChanged(String),
     RepositoryBlurred,
     TokenChanged(String),
@@ -111,6 +116,7 @@ pub struct State {
     original: Box<Config>,
     draft: Config,
     log_line_limit_input: String,
+    log_retention_days_input: String,
     error: Option<SaveError>,
     saving: bool,
     git_available: bool,
@@ -150,6 +156,11 @@ impl State {
             branch_invalid: false,
             show_access_errors: false,
             log_line_limit_input: draft.log_line_limit.to_string(),
+            log_retention_days_input: match draft.log_retention {
+                LogRetention::Custom(days) => days,
+                _ => DEFAULT_CUSTOM_LOG_RETENTION_DAYS,
+            }
+            .to_string(),
             draft,
             error: None,
             saving: false,
@@ -183,11 +194,22 @@ impl State {
     }
 
     fn has_changes(&self) -> bool {
-        self.draft != *self.original || self.log_line_limit_invalid()
+        self.draft != *self.original
+            || self.log_line_limit_invalid()
+            || self.log_retention_days_invalid()
     }
 
     fn log_line_limit_invalid(&self) -> bool {
         parse_log_line_limit(&self.log_line_limit_input).is_none()
+    }
+
+    fn log_retention_days(&self) -> Option<NonZeroU32> {
+        self.log_retention_days_input.parse().ok()
+    }
+
+    fn log_retention_days_invalid(&self) -> bool {
+        matches!(self.draft.log_retention, LogRetention::Custom(_))
+            && self.log_retention_days().is_none()
     }
 
     fn can_save(&self, operation_idle: bool) -> bool {
@@ -195,6 +217,7 @@ impl State {
             && !self.saving
             && self.draft != *self.original
             && !self.log_line_limit_invalid()
+            && !self.log_retention_days_invalid()
     }
 
     fn can_dismiss_from_backdrop(&self) -> bool {
@@ -514,6 +537,13 @@ impl State {
                     self.draft.log_line_limit = limit;
                 }
                 self.log_line_limit_input = value;
+            }
+            Message::LogRetentionChanged(retention) => self.draft.log_retention = retention,
+            Message::LogRetentionDaysChanged(value) => {
+                self.log_retention_days_input = value;
+                if let Some(days) = self.log_retention_days() {
+                    self.draft.log_retention = LogRetention::Custom(days);
+                }
             }
             Message::RepositoryChanged(value) => {
                 let repository = github_repository(value.trim());
@@ -884,6 +914,35 @@ mod tests {
             panic!("expected the new limit to be saved");
         };
         assert_eq!(config.log_line_limit.get(), 100);
+    }
+
+    #[test]
+    fn custom_log_retention_requires_a_positive_number_of_days() {
+        let mut state = State::new(Section::General, None, None, false);
+        assert_eq!(state.draft.log_retention, LogRetention::Month);
+        assert_eq!(state.log_retention_days_input, "30");
+        let days = state.log_retention_days().unwrap();
+        state.update(
+            Message::LogRetentionChanged(LogRetention::Custom(days)),
+            true,
+        );
+        assert!(state.can_save(true));
+        for value in ["", "0", "7x", "-1", "4294967296"] {
+            state.update(Message::LogRetentionDaysChanged(value.into()), true);
+            assert!(!state.can_dismiss_from_backdrop());
+            assert!(matches!(state.update(Message::Save, true), Action::None));
+        }
+        state.update(Message::LogRetentionDaysChanged("12".into()), true);
+        let Action::Save(config) = state.update(Message::Save, true) else {
+            panic!("expected custom retention to be saved");
+        };
+        assert_eq!(
+            serde_json::to_value(&config).unwrap()["log_retention"],
+            serde_json::json!({"custom": 12}),
+        );
+        let state = State::new(Section::General, Some(&config), None, false);
+        assert_eq!(state.log_retention_days_input, "12");
+        assert!(!state.can_save(true));
     }
 
     #[test]

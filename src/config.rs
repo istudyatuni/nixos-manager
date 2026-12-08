@@ -2,7 +2,7 @@ use std::{
     borrow::Cow,
     env, fs,
     io::{self, Write},
-    num::NonZeroUsize,
+    num::{NonZeroU32, NonZeroUsize},
     os::unix::fs::PermissionsExt,
     path::{self, Component, Path, PathBuf},
 };
@@ -20,6 +20,18 @@ pub const MIN_LOG_LINE_LIMIT: NonZeroUsize = NonZeroUsize::new(100).unwrap();
 pub const DEFAULT_LOG_LINE_LIMIT: NonZeroUsize = NonZeroUsize::new(10_000).unwrap();
 pub const UI_SCALES: [u16; 6] = [75, 90, DEFAULT_UI_SCALE, 110, 125, 150];
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogRetention {
+    Disabled,
+    Week,
+    #[default]
+    Month,
+    Year,
+    Forever,
+    Custom(NonZeroU32),
+}
+
 #[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Config {
     #[serde(default)]
@@ -28,6 +40,8 @@ pub struct Config {
     pub ui_scale: u16,
     #[serde(default = "default_log_line_limit")]
     pub log_line_limit: NonZeroUsize,
+    #[serde(default)]
+    pub log_retention: LogRetention,
     pub repository: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub token: String,
@@ -43,6 +57,7 @@ impl Default for Config {
             language: LanguagePreference::default(),
             ui_scale: DEFAULT_UI_SCALE,
             log_line_limit: DEFAULT_LOG_LINE_LIMIT,
+            log_retention: LogRetention::default(),
             repository: String::new(),
             token: String::new(),
             path: DEFAULT_REPO_PATH.into(),

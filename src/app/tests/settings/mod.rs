@@ -7,7 +7,7 @@ use iced::{
 use crate::{
     app::{App, Message},
     command_runner::LogLine,
-    config::Config,
+    config::{Config, LogRetention},
     i18n::LanguagePreference,
     ui::{
         icon,
@@ -30,6 +30,7 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
     }))
     .unwrap();
     assert_eq!(config.log_line_limit.get(), 10_000);
+    assert_eq!(config.log_retention, LogRetention::Month);
     let load = |config| Message::Loaded(Ok(Some(config)), Ok(None), false, Default::default());
     let lines: Vec<_> = (1..=101).map(|number| number.to_string()).collect();
     let full_log = lines.join("\n");
@@ -53,6 +54,8 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
     let labels = layout(&mut app.view(), &renderer, Size::new(800.0, 1000.0)).2;
     assert!(labels.bounds("Interface").y < labels.bounds("Logs").y);
     assert!(labels.contains("Log line limit"));
+    assert!(labels.contains("Keep logs for"));
+    assert!(!labels.contains("Number of days"));
     assert!(!labels.contains("GitHub repository URL"));
 
     let _ = app.update(Message::Settings(settings::Message::LogLineLimitChanged(

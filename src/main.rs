@@ -25,8 +25,14 @@ fn main() -> iced::Result {
         return Ok(());
     }
 
-    let session_log = match SessionLog::start() {
-        Ok(log) => Some(log),
+    let config = config::load();
+    let retention = config
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .map_or_else(config::LogRetention::default, |config| config.log_retention);
+    let session_log = match SessionLog::start(retention) {
+        Ok(log) => log,
         Err(error) => {
             eprintln!("nixos-manager: could not open session log: {error}");
             None
@@ -34,7 +40,7 @@ fn main() -> iced::Result {
     };
     let log_sender = session_log.as_ref().map(SessionLog::sender);
     let result = iced::application(
-        move || App::boot(log_sender.clone()),
+        move || App::boot(config.clone(), log_sender.clone()),
         App::update,
         App::view,
     )

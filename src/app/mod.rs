@@ -9,11 +9,11 @@ use tokio::sync::mpsc;
 use crate::{
     attic,
     command_runner::{CommandRunner, LogLine},
-    config::{self, Config, DEFAULT_UI_SCALE, LoadError, SaveError},
+    config::{Config, DEFAULT_UI_SCALE, LoadError, SaveError},
     git,
     i18n::I18n,
     rebuild::{self, history::Snapshot},
-    session_log::{LogSender, archive},
+    session_log::{LogSender, archive, retention},
     store_clean::{DiskUsage, Operation, Outcome},
     ui::{
         screens::{
@@ -111,7 +111,10 @@ pub enum Message {
 }
 
 impl App {
-    pub fn boot(log: Option<LogSender>) -> (Self, Task<Message>) {
+    pub fn boot(
+        config: Result<Option<Config>, LoadError>,
+        log: Option<LogSender>,
+    ) -> (Self, Task<Message>) {
         let (journal, receiver) = mpsc::channel(256);
         let app = Self {
             screen: Screen::Overview,
@@ -147,27 +150,37 @@ impl App {
         };
         let runner = app.commands.clone();
         let home = app.home.clone();
+        let cleanup = config.as_ref().map_or_else(
+            |_| Task::none(),
+            |config| {
+                let retention = config
+                    .as_ref()
+                    .map_or_else(Default::default, |config| config.log_retention);
+                Task::future(async move {
+                    if let Err(error) =
+                        tokio::task::spawn_blocking(move || retention::clean(retention))
+                            .await
+                            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+                    {
+                        eprintln!("nixos-manager: could not clean up session logs: {error}");
+                    }
+                })
+                .discard()
+            },
+        );
         let load = Task::perform(
             async move {
-                let (result, cache, rebuild_tools) = tokio::task::spawn_blocking(move || {
-                    (
-                        config::load(),
-                        attic::load(home.as_deref()),
-                        rebuild::Tools::detect(),
-                    )
+                let (cache, rebuild_tools) = tokio::task::spawn_blocking(move || {
+                    (attic::load(home.as_deref()), rebuild::Tools::detect())
                 })
                 .await
-                .unwrap_or((
-                    Err(LoadError),
-                    Err(attic::LoadError),
-                    rebuild::Tools::default(),
-                ));
-                let runner = match &result {
+                .unwrap_or((Err(attic::LoadError), rebuild::Tools::default()));
+                let runner = match &config {
                     Ok(Some(config)) => runner.with_secret(config.token.clone()),
                     _ => runner,
                 };
                 let git_available = git::available(&runner).await;
-                (result, cache, git_available, rebuild_tools)
+                (config, cache, git_available, rebuild_tools)
             },
             |(result, cache, git_available, rebuild_tools)| {
                 Message::Loaded(result, cache, git_available, rebuild_tools)
@@ -195,7 +208,7 @@ impl App {
             }),
             Message::CommandLogs,
         );
-        (app, Task::batch([load, journal]))
+        (app, Task::batch([load, journal, cleanup]))
     }
 
     pub fn title(&self) -> String {

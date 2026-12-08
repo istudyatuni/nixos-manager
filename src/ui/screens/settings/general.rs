@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, num::NonZeroU32};
 
 use fluent_bundle::FluentArgs;
 use iced::{
@@ -7,7 +7,7 @@ use iced::{
 };
 
 use crate::{
-    config::{MIN_LOG_LINE_LIMIT, UI_SCALES},
+    config::{LogRetention, MIN_LOG_LINE_LIMIT, UI_SCALES},
     i18n::{I18n, LanguagePreference},
     ui::{
         components::{icon, text_input::text_input},
@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-use super::{Message, State};
+use super::{DEFAULT_CUSTOM_LOG_RETENTION_DAYS, Message, State};
 
 impl State {
     pub(super) fn general_form<'a>(
@@ -36,7 +36,13 @@ impl State {
             .digits_only()
             .invalid(log_line_limit_invalid)
             .on_input_maybe(editing.then_some(Message::LogLineLimitChanged))
-            .on_submit_maybe(submit);
+            .on_submit_maybe(submit.clone());
+        let retention = self.draft.log_retention;
+        let custom_days = self
+            .log_retention_days()
+            .unwrap_or(DEFAULT_CUSTOM_LOG_RETENTION_DAYS);
+        let custom = matches!(retention, LogRetention::Custom(_));
+        let retention_days_invalid = self.log_retention_days_invalid();
         let logs = column![
             text(i18n.text("settings-logs-section")).size(18),
             row![
@@ -51,6 +57,27 @@ impl State {
             let mut args = FluentArgs::new();
             args.set("min", MIN_LOG_LINE_LIMIT.get());
             text(i18n.with_args("settings-log-line-limit-invalid", &args))
+                .size(13)
+                .color(colors::DANGER)
+        }))
+        .push(retention_field(i18n, retention, custom_days, editing))
+        .push(custom.then(|| {
+            let days = text_input("", &self.log_retention_days_input)
+                .width(176)
+                .digits_only()
+                .invalid(retention_days_invalid)
+                .on_input_maybe(editing.then_some(Message::LogRetentionDaysChanged))
+                .on_submit_maybe(submit);
+            row![
+                text(i18n.text("settings-log-retention-days")).size(14),
+                space().width(Fill),
+                Element::from(days),
+            ]
+            .align_y(Center)
+            .spacing(spacing::LG)
+        }))
+        .push(retention_days_invalid.then(|| {
+            text(i18n.text("settings-log-retention-days-invalid"))
                 .size(13)
                 .color(colors::DANGER)
         }))
@@ -110,6 +137,39 @@ fn scale_field(i18n: &I18n, selected: u16, editing: bool) -> Row<'_, Message> {
         selected,
         editing,
         Message::ScaleChanged,
+    )
+}
+
+fn retention_field(
+    i18n: &I18n,
+    selected: LogRetention,
+    custom_days: NonZeroU32,
+    editing: bool,
+) -> Row<'_, Message> {
+    let custom = match selected {
+        LogRetention::Custom(_) => selected,
+        _ => LogRetention::Custom(custom_days),
+    };
+    let options = [
+        (LogRetention::Disabled, "settings-log-retention-disabled"),
+        (LogRetention::Week, "settings-log-retention-week"),
+        (LogRetention::Month, "settings-log-retention-month"),
+        (LogRetention::Year, "settings-log-retention-year"),
+        (LogRetention::Forever, "settings-log-retention-forever"),
+        (custom, "settings-log-retention-custom"),
+    ]
+    .into_iter()
+    .map(|(value, key)| SelectOption {
+        value,
+        label: i18n.text(key),
+    })
+    .collect();
+    select_field(
+        i18n.text("settings-log-retention"),
+        options,
+        selected,
+        editing,
+        Message::LogRetentionChanged,
     )
 }
 

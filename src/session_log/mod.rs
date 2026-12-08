@@ -10,12 +10,14 @@ use std::{
 };
 
 use chrono::{DateTime, Local, Utc};
+use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::config::{prepare_json, state_directory};
+use crate::config::{LogRetention, prepare_json, state_directory};
 
 pub mod archive;
+pub mod retention;
 
 fn directory() -> io::Result<PathBuf> {
     Ok(state_directory()?.join("logs"))
@@ -172,12 +174,15 @@ pub struct SessionLog {
 }
 
 impl SessionLog {
-    pub fn start() -> io::Result<Self> {
-        Self::start_in(&directory()?)
+    pub fn start(retention: LogRetention) -> io::Result<Option<Self>> {
+        if retention == LogRetention::Disabled {
+            return Ok(None);
+        }
+        Self::start_in(&directory()?).map(Some)
     }
 
     fn start_in(directory: &Path) -> io::Result<Self> {
-        let mut files = Files::open(directory)?;
+        let mut files = Files::open(directory, Utc::now())?;
         let (entries, receiver) = mpsc::channel(1024);
         let sender = LogSender {
             entries,
@@ -228,9 +233,8 @@ struct Files {
 }
 
 impl Files {
-    fn open(directory: &Path) -> io::Result<Self> {
+    fn open(directory: &Path, datetime: DateTime<Utc>) -> io::Result<Self> {
         fs::create_dir_all(directory)?;
-        let datetime = Utc::now();
         let timestamp = datetime
             .with_timezone(&Local)
             .format("%Y-%m-%d_%H-%M-%S%.3f");
@@ -238,6 +242,8 @@ impl Files {
             .prefix(&format!("{timestamp}-"))
             .suffix(".log")
             .tempfile_in(directory)?;
+        // Keep cleanup from deleting this session while its writer is open.
+        flock(log.as_file(), FlockOperation::NonBlockingLockExclusive)?;
         let history_path = log.path().with_extension("json");
         let history = History {
             datetime,
