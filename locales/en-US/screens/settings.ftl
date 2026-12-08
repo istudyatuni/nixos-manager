@@ -8,7 +8,6 @@ settings-scale-percent = { $percent }%
 settings-logs-section = Logs
 settings-log-line-limit = Log line limit
 settings-log-line-limit-invalid = At least { $min }
-settings-repository-section = Repository
 settings-repository = GitHub repository URL
 settings-repository-placeholder = https://github.com/owner/repository
 settings-repository-invalid-hint = Enter a valid URL

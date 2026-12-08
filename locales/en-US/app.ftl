@@ -1,9 +1,10 @@
 app-title = NixOS Manager
 app-sleep-inhibited = System sleep is blocked while the configuration is building
 app-settings-menu-general = General
+app-settings-menu-repository = Repository
 app-settings-menu-cache = Cache
 app-open-settings = Application Settings
 app-loading-settings = Loading settings…
-app-settings-load-error = Could not read the settings file. Open Application Settings to save the repository details again.
+app-settings-load-error = Could not read the settings file. Open Repository settings to save the repository details again.
 app-open-cache-settings = Cache Settings
 app-close = Close

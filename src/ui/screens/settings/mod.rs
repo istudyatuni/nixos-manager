@@ -1,5 +1,4 @@
 use std::{
-    fmt,
     num::NonZeroUsize,
     path::{Path, PathBuf},
 };
@@ -8,24 +7,25 @@ use fluent_bundle::FluentArgs;
 use iced::{
     Center, Element, Fill, Task,
     task::Handle,
-    widget::{Column, Row, button, column, pick_list, row, scrollable, space, text},
+    widget::{Column, button, column, row, scrollable, space, text},
 };
 
 use crate::{
     config::{
         CONFIG_DIRECTORY, Config, DEFAULT_REPO_PATH, MIN_LOG_LINE_LIMIT, RepositoryUrlError,
-        SaveError, UI_SCALES, display_repo_path, github_repository, valid_branch, valid_token,
+        SaveError, display_repo_path, github_repository, valid_branch, valid_token,
     },
     git::{self, Branch, RemoteBranchesError, RemoteRefs},
     i18n::{I18n, LanguagePreference},
     ui::{
         components::{icon, icon_button, text_input::text_input},
         modal,
-        style::{buttons, colors, pick_lists, spacing},
+        style::{buttons, colors, spacing},
     },
 };
 
 mod branch_removal;
+mod general;
 mod repository_input;
 use repository_input::RepositoryInput;
 
@@ -100,7 +100,14 @@ impl<T, Query> Lookup<T, Query> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    General,
+    Repository,
+}
+
 pub struct State {
+    section: Section,
     original: Box<Config>,
     draft: Config,
     log_line_limit_input: String,
@@ -123,10 +130,18 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(config: Option<&Config>, home: Option<&Path>, git_available: bool) -> Self {
+    pub fn new(
+        section: Section,
+        config: Option<&Config>,
+        home: Option<&Path>,
+        git_available: bool,
+    ) -> Self {
         let mut draft = config.cloned().unwrap_or_default();
-        draft.path = display_repo_path(&draft.path, home).into_owned();
+        if section == Section::Repository {
+            draft.path = display_repo_path(&draft.path, home).into_owned();
+        }
         Self {
+            section,
             original: Box::new(draft.clone()),
             repository: github_repository(draft.repository.trim()),
             repository_error: None,
@@ -138,7 +153,7 @@ impl State {
             draft,
             error: None,
             saving: false,
-            git_available,
+            git_available: git_available && section == Section::Repository,
             local: Lookup::Pending,
             removal: None,
             remote: Lookup::Pending,
@@ -407,6 +422,10 @@ impl State {
             return Action::None;
         }
         self.error = None;
+        if self.section == Section::General {
+            return Action::Save(self.start_save());
+        }
+
         self.show_access_errors = true;
         if let Some(error) = self.repository_validation_error() {
             self.repository_error = Some(error);
@@ -563,9 +582,72 @@ impl State {
 
     fn panel<'a>(&'a self, i18n: &'a I18n, operation_idle: bool) -> Element<'a, Message> {
         let editing = !self.saving;
-        let on_focus = editing.then_some(Message::InputFocused);
         let submit =
             (self.can_save(operation_idle) && !self.save_after_lookup).then_some(Message::Save);
+        let (title, form) = match self.section {
+            Section::General => (
+                "app-open-settings",
+                self.general_form(i18n, editing, submit.clone()),
+            ),
+            Section::Repository => (
+                "app-settings-menu-repository",
+                self.repository_form(i18n, operation_idle, editing, submit.clone()),
+            ),
+        };
+
+        let mut footer = Column::new().spacing(spacing::MD);
+        if let Some(error) = self.error {
+            footer = footer.push(text(error_text(i18n, error)).size(14).color(colors::DANGER));
+        }
+        if !operation_idle {
+            footer = footer.push(
+                text(i18n.text("settings-operation-in-progress"))
+                    .size(14)
+                    .color(colors::INFO),
+            );
+        }
+
+        let save_label = if self.saving {
+            "settings-saving"
+        } else {
+            "settings-save"
+        };
+        let save = button(text(i18n.text(save_label)))
+            .padding([7, 12])
+            .style(buttons::primary)
+            .on_press_maybe(submit);
+        let cancel = button(text(i18n.text("settings-cancel")))
+            .padding([7, 12])
+            .style(buttons::secondary)
+            .on_press_maybe(editing.then_some(Message::Cancel));
+        let header = row![
+            text(i18n.text(title)).size(22),
+            space().width(Fill),
+            icon_button::close(i18n.text("app-close"), editing.then_some(Message::Cancel)),
+        ]
+        .align_y(Center)
+        .spacing(spacing::LG);
+        let footer = footer.push(row![cancel, space().width(Fill), save].spacing(spacing::LG));
+        column![
+            header,
+            scrollable(form)
+                .width(Fill)
+                .height(Fill)
+                .spacing(spacing::MD),
+            footer,
+        ]
+        .spacing(spacing::XL)
+        .into()
+    }
+
+    fn repository_form<'a>(
+        &'a self,
+        i18n: &'a I18n,
+        operation_idle: bool,
+        editing: bool,
+        submit: Option<Message>,
+    ) -> Column<'a, Message> {
+        let on_focus = editing.then_some(Message::InputFocused);
         let repository_status = self
             .repository_error
             .map(|error| (i18n.text(repository_error_hint(error)), colors::DANGER))
@@ -716,39 +798,7 @@ impl State {
         .on_input_maybe(editing.then_some(Message::FlakeDirectoryChanged))
         .on_submit_maybe(submit.clone());
 
-        let interface = column![
-            text(i18n.text("settings-interface-section")).size(18),
-            language_field(i18n, self.draft.language, editing),
-            scale_field(i18n, self.draft.ui_scale, editing),
-        ]
-        .spacing(spacing::LG);
-        let log_line_limit_invalid = self.log_line_limit_invalid();
-        let log_line_limit = text_input("", &self.log_line_limit_input)
-            .width(176)
-            .digits_only()
-            .invalid(log_line_limit_invalid)
-            .on_input_maybe(editing.then_some(Message::LogLineLimitChanged))
-            .on_submit_maybe(submit.clone());
-        let logs = column![
-            text(i18n.text("settings-logs-section")).size(18),
-            row![
-                text(i18n.text("settings-log-line-limit")).size(14),
-                space().width(Fill),
-                Element::from(log_line_limit),
-            ]
-            .align_y(Center)
-            .spacing(spacing::LG),
-        ]
-        .push(log_line_limit_invalid.then(|| {
-            let mut args = FluentArgs::new();
-            args.set("min", MIN_LOG_LINE_LIMIT.get());
-            text(i18n.with_args("settings-log-line-limit-invalid", &args))
-                .size(13)
-                .color(colors::DANGER)
-        }))
-        .spacing(spacing::LG);
-        let repository = column![
-            text(i18n.text("settings-repository-section")).size(18),
+        column![
             repository,
             token,
             field(
@@ -771,141 +821,8 @@ impl State {
                     .color(colors::TEXT_MUTED)
             ),
         ]
-        .spacing(spacing::XL);
-
-        let form = column![interface, logs, repository].spacing(spacing::XL);
-
-        let mut footer = Column::new().spacing(spacing::MD);
-        if let Some(error) = self.error {
-            footer = footer.push(text(error_text(i18n, error)).size(14).color(colors::DANGER));
-        }
-        if !operation_idle {
-            footer = footer.push(
-                text(i18n.text("settings-operation-in-progress"))
-                    .size(14)
-                    .color(colors::INFO),
-            );
-        }
-
-        let save_label = if self.saving {
-            "settings-saving"
-        } else {
-            "settings-save"
-        };
-        let save = button(text(i18n.text(save_label)))
-            .padding([7, 12])
-            .style(buttons::primary)
-            .on_press_maybe(submit);
-        let cancel = button(text(i18n.text("settings-cancel")))
-            .padding([7, 12])
-            .style(buttons::secondary)
-            .on_press_maybe(editing.then_some(Message::Cancel));
-        let header = row![
-            text(i18n.text("app-open-settings")).size(22),
-            space().width(Fill),
-            icon_button::close(i18n.text("app-close"), editing.then_some(Message::Cancel)),
-        ]
-        .align_y(Center)
-        .spacing(spacing::LG);
-        let footer = footer.push(row![cancel, space().width(Fill), save].spacing(spacing::LG));
-        column![
-            header,
-            scrollable(form)
-                .width(Fill)
-                .height(Fill)
-                .spacing(spacing::MD),
-            footer,
-        ]
         .spacing(spacing::XL)
-        .into()
     }
-}
-
-#[derive(Clone, PartialEq)]
-struct SelectOption<T> {
-    value: T,
-    label: String,
-}
-
-impl<T> fmt::Display for SelectOption<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.label)
-    }
-}
-
-fn language_field(i18n: &I18n, selected: LanguagePreference, editing: bool) -> Row<'_, Message> {
-    let options = [
-        (LanguagePreference::System, "settings-language-system"),
-        (LanguagePreference::English, "settings-language-english"),
-        (LanguagePreference::Russian, "settings-language-russian"),
-    ]
-    .into_iter()
-    .map(|(value, key)| SelectOption {
-        value,
-        label: i18n.text(key),
-    })
-    .collect();
-    select_field(
-        i18n.text("settings-language"),
-        options,
-        selected,
-        editing,
-        Message::LanguageChanged,
-    )
-}
-
-fn scale_field(i18n: &I18n, selected: u16, editing: bool) -> Row<'_, Message> {
-    let mut args = FluentArgs::new();
-    let options = UI_SCALES
-        .into_iter()
-        .map(|value| {
-            args.set("percent", value);
-            SelectOption {
-                value,
-                label: i18n.with_args("settings-scale-percent", &args),
-            }
-        })
-        .collect();
-    select_field(
-        i18n.text("settings-scale"),
-        options,
-        selected,
-        editing,
-        Message::ScaleChanged,
-    )
-}
-
-fn select_field<'a, T: Clone + PartialEq + 'a>(
-    label: String,
-    options: Vec<SelectOption<T>>,
-    selected: T,
-    editing: bool,
-    on_select: impl Fn(T) -> Message + 'a,
-) -> Row<'a, Message> {
-    let selected = options
-        .iter()
-        .find(|option| option.value == selected)
-        .cloned();
-
-    let width = 176;
-    let control: Element<'_, Message> = if editing {
-        pick_list(options, selected, move |option| on_select(option.value))
-            .handle(icon::pick_list_handle())
-            .width(width)
-            .text_size(15)
-            .padding([8, 10])
-            .style(pick_lists::field)
-            .menu_style(pick_lists::menu)
-            .into()
-    } else {
-        text_input("", selected.as_ref().map_or("", |option| &option.label))
-            .width(width)
-            .into()
-    };
-
-    row![text(label).size(14), space().width(Fill), control,]
-        .align_y(Center)
-        .spacing(spacing::LG)
 }
 
 fn same_repository(first: &str, second: &str) -> bool {
@@ -956,7 +873,7 @@ mod tests {
 
     #[test]
     fn log_line_limit_requires_a_changed_integer_at_or_above_the_minimum() {
-        let mut state = State::new(None, None, false);
+        let mut state = State::new(Section::General, None, None, false);
         for value in ["10000", "0", "99", "100x", "", "-1"] {
             state.update(Message::LogLineLimitChanged(value.into()), true);
             assert!(matches!(state.update(Message::Save, true), Action::None));
@@ -971,7 +888,7 @@ mod tests {
 
     #[test]
     fn saving_a_new_repository_only_requests_head() {
-        let mut state = State::new(None, None, true);
+        let mut state = State::new(Section::Repository, None, None, true);
         state.update(
             Message::RepositoryChanged("https://github.com/example/repo".into()),
             true,

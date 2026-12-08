@@ -294,6 +294,7 @@ async fn both_operations_remain_exclusive_in_the_background_and_keep_separate_re
             Message::OpenSettingsMenu,
             Message::OpenCacheSettings,
             Message::OpenSettings,
+            Message::OpenRepositorySettings,
             Message::Overview(overview::Message::OpenBuildHistory),
             Message::Overview(overview::Message::Download),
             Message::Overview(overview::Message::Rebuild),

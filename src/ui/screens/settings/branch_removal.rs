@@ -246,6 +246,7 @@ mod tests {
         git(&["branch", "other"]);
         git(&["update-ref", "refs/remotes/origin/old", "HEAD"]);
         let mut state = State::new(
+            super::super::Section::Repository,
             Some(&Config {
                 path: path.into(),
                 repository: repo.into(),

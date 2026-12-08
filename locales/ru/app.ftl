@@ -1,9 +1,10 @@
 app-title = NixOS Manager
 app-sleep-inhibited = На время сборки переход в спящий режим приостановлен
 app-settings-menu-general = Основные
+app-settings-menu-repository = Репозиторий
 app-settings-menu-cache = Кеш
 app-open-settings = Настройки приложения
 app-loading-settings = Загрузка настроек…
-app-settings-load-error = Не удалось прочитать файл настроек. Откройте настройки приложения, чтобы заново сохранить данные репозитория.
+app-settings-load-error = Не удалось прочитать файл настроек. Откройте раздел «Репозиторий», чтобы заново сохранить его параметры.
 app-open-cache-settings = Настройки кеша
 app-close = Закрыть

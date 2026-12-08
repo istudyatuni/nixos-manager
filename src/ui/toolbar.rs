@@ -15,7 +15,7 @@ pub fn view<'a, Message: Clone + 'a>(
     title: String,
     sleep_inhibited: Option<String>,
     open_menu: Option<Message>,
-    options: Option<[(String, Option<Message>); 2]>,
+    options: Option<[(String, Option<Message>); 3]>,
     dismiss: Message,
 ) -> Element<'a, Message> {
     let menu_open = options.is_some();

@@ -1,4 +1,4 @@
-overview-unconfigured = Specify a repository in Settings
+overview-unconfigured = Specify a repository in settings
 overview-repository = Using repository { $path }
 overview-repository-working-copy =
     { $state ->

@@ -52,7 +52,8 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
     let renderer = headless().await;
     let labels = layout(&mut app.view(), &renderer, Size::new(800.0, 1000.0)).2;
     assert!(labels.bounds("Interface").y < labels.bounds("Logs").y);
-    assert!(labels.bounds("Log line limit").y < labels.bounds("Repository").y);
+    assert!(labels.contains("Log line limit"));
+    assert!(!labels.contains("GitHub repository URL"));
 
     let _ = app.update(Message::Settings(settings::Message::LogLineLimitChanged(
         "100".into(),
@@ -122,7 +123,7 @@ async fn settings_show_an_invalid_repository_url_under_the_field_on_blur() {
     ];
     for (url, hint, use_tab) in cases {
         let mut app = boot_with_cache(Ok(None));
-        let _ = app.update(Message::OpenSettings);
+        let _ = app.update(Message::OpenRepositorySettings);
         let _ = app.update(Message::Settings(settings::Message::RepositoryChanged(
             url.into(),
         )));
@@ -205,7 +206,7 @@ async fn settings_show_an_invalid_repository_url_under_the_field_on_blur() {
 }
 
 #[tokio::test]
-async fn toolbar_settings_menu_opens_both_dialogs_without_a_repository() {
+async fn toolbar_settings_menu_opens_all_three_dialogs_without_a_repository() {
     let mut app = boot_with_cache(Ok(None));
     let renderer = headless().await;
     let size = Size::new(800.0, 540.0);
@@ -262,9 +263,11 @@ async fn toolbar_settings_menu_opens_both_dialogs_without_a_repository() {
     }
 
     let general = "General";
+    let repository = "Repository";
     let cache = "Cache";
     for (label, expected) in [
         (general, Message::OpenSettings),
+        (repository, Message::OpenRepositorySettings),
         (cache, Message::OpenCacheSettings),
     ] {
         let closed = layout(&mut app.view(), &renderer, size).2;
@@ -272,7 +275,7 @@ async fn toolbar_settings_menu_opens_both_dialogs_without_a_repository() {
             closed
                 .text
                 .iter()
-                .all(|(label, _)| label != general && label != cache)
+                .all(|(label, _)| label != general && label != repository && label != cache)
         );
         let messages = click(&app, gear.center());
         assert!(matches!(messages.as_slice(), [Message::OpenSettingsMenu]));
@@ -300,7 +303,8 @@ async fn toolbar_settings_menu_opens_both_dialogs_without_a_repository() {
         };
         let settings = menu.bounds(general);
         assert!(gear.y + gear.height < settings.y);
-        assert!(settings.y < menu.bounds(cache).y);
+        let repository_y = menu.bounds(repository).y;
+        assert!(settings.y < repository_y && repository_y < menu.bounds(cache).y);
         let panel = menu.containers[0];
         assert_eq!(panel.x + panel.width, gear.x + gear.width);
 
@@ -312,11 +316,20 @@ async fn toolbar_settings_menu_opens_both_dialogs_without_a_repository() {
         );
         let _ = app.update(messages.into_iter().next().unwrap());
         assert!(!app.settings_menu_open);
-        if matches!(expected, Message::OpenSettings) {
-            assert!(matches!(app.screen, Screen::Settings(_)));
-            let dialog = layout(&mut app.view(), &renderer, size).2;
-            assert!(dialog.contains("Application Settings"));
-            let _ = app.update(Message::Settings(settings::Message::Cancel));
+        match expected {
+            Message::OpenSettings | Message::OpenRepositorySettings => {
+                assert!(matches!(app.screen, Screen::Settings(_)));
+                let dialog = layout(&mut app.view(), &renderer, size).2;
+                let general = matches!(expected, Message::OpenSettings);
+                assert_eq!(dialog.contains("Application Settings"), general);
+                assert_eq!(dialog.contains("Interface"), general);
+                assert_eq!(dialog.contains("Logs"), general);
+                assert_eq!(dialog.contains("Repository"), !general);
+                assert_eq!(dialog.contains("GitHub repository URL"), !general);
+                let _ = app.update(Message::Settings(settings::Message::Cancel));
+            }
+            Message::OpenCacheSettings => assert!(matches!(app.screen, Screen::CacheSettings(_))),
+            _ => unreachable!(),
         }
     }
     assert!(app.config.is_none());
@@ -348,7 +361,7 @@ async fn toolbar_settings_menu_opens_both_dialogs_without_a_repository() {
 }
 
 #[tokio::test]
-async fn escape_cancels_application_settings_after_dismissing_the_branch_picker() {
+async fn escape_cancels_settings_after_dismissing_the_branch_picker() {
     use iced::{advanced::subscription, futures::StreamExt};
 
     let mut app = boot_with_cache(Ok(None));
@@ -370,11 +383,17 @@ async fn escape_cancels_application_settings_after_dismissing_the_branch_picker(
         repeat: false,
     });
 
-    for (label, open_picker) in [("GitHub repository URL", false), ("Branch", true)] {
-        let _ = app.update(Message::OpenSettings);
-        let _ = app.update(Message::Settings(settings::Message::ScaleChanged(125)));
-        assert_eq!(app.scale_factor(), 1.25);
-        let status = {
+    for (screen, field) in [
+        (Message::OpenSettings, None),
+        (
+            Message::OpenRepositorySettings,
+            Some(("GitHub repository URL", false)),
+        ),
+        (Message::OpenRepositorySettings, Some(("Branch", true))),
+    ] {
+        let open = app.update(screen);
+        let status = if let Some((label, open_picker)) = field {
+            assert_eq!(open.units(), 1);
             let mut view = app.view();
             let (mut tree, node, labels) = layout(&mut view, &renderer, size);
             let label = labels.bounds(label);
@@ -413,6 +432,11 @@ async fn escape_cancels_application_settings_after_dismissing_the_branch_picker(
                 assert_eq!(dispatch(&escape), event::Status::Captured);
             }
             dispatch(&escape)
+        } else {
+            assert_eq!(open.units(), 0);
+            let _ = app.update(Message::Settings(settings::Message::ScaleChanged(125)));
+            assert_eq!(app.scale_factor(), 1.25);
+            event::Status::Ignored
         };
         let interaction = subscription::Event::Interaction {
             window: window::Id::unique(),
@@ -458,7 +482,7 @@ async fn selected_settings_text_can_be_pasted_into_another_field() {
         path: path.into(),
         ..Config::default()
     });
-    let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::OpenRepositorySettings);
     let renderer = headless().await;
     let size = Size::new(800.0, 1000.0);
     let mut view = app.view();
@@ -562,7 +586,7 @@ async fn middle_click_pastes_primary_into_editable_settings_fields() {
         ..Config::default()
     });
     app.git_available = true;
-    let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::OpenRepositorySettings);
     let renderer = headless().await;
     let size = Size::new(800.0, 1000.0);
     let mut clipboard = PrimaryClipboard::default();

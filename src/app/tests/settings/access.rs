@@ -19,7 +19,7 @@ const REPOSITORY: &str = "https://github.com/example/repository";
 fn open_repository_settings() -> App {
     let mut app = boot_with_cache(Ok(None));
     app.git_available = true;
-    assert_eq!(app.update(Message::OpenSettings).units(), 0);
+    assert_eq!(app.update(Message::OpenRepositorySettings).units(), 0);
     assert_eq!(
         app.update(Message::Settings(Settings::RepositoryChanged(
             REPOSITORY.into()

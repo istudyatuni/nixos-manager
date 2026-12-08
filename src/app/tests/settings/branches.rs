@@ -24,7 +24,7 @@ async fn settings_show_an_invalid_branch_name_under_its_field_on_blur() {
         branch: "main".into(),
         ..Config::default()
     });
-    let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::OpenRepositorySettings);
     let renderer = headless().await;
     let size = Size::new(800.0, 1000.0);
     let viewport = Rectangle::with_size(size);
@@ -128,7 +128,7 @@ async fn settings_open_the_branch_picker_without_requesting_remote_branches() {
         ..Config::default()
     });
     app.git_available = true;
-    assert_eq!(app.update(Message::OpenSettings).units(), 1);
+    assert_eq!(app.update(Message::OpenRepositorySettings).units(), 1);
     let _ = app.update(Message::SettingsLocalBranches(
         app.settings_lookup_generation,
         Some(Vec::new()),
@@ -177,7 +177,7 @@ async fn settings_load_github_branches_from_the_button_next_to_the_input() {
         ..Config::default()
     });
     app.git_available = true;
-    assert_eq!(app.update(Message::OpenSettings).units(), 1);
+    assert_eq!(app.update(Message::OpenRepositorySettings).units(), 1);
     let _ = app.update(Message::SettingsLocalBranches(
         app.settings_lookup_generation,
         Some(Vec::new()),

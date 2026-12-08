@@ -8,7 +8,6 @@ settings-scale-percent = { $percent }%
 settings-logs-section = Логи
 settings-log-line-limit = Лимит строк в журнале
 settings-log-line-limit-invalid = Не меньше { $min }
-settings-repository-section = Репозиторий
 settings-repository = Ссылка на репозиторий GitHub
 settings-repository-placeholder = https://github.com/owner/repository
 settings-repository-invalid-hint = Введите корректную ссылку

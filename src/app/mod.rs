@@ -72,6 +72,7 @@ pub enum Message {
     WindowCloseRequested(window::Id),
     OpenSettingsMenu,
     OpenSettings,
+    OpenRepositorySettings,
     OpenCacheSettings,
     BuildHistory(build_history::Message),
     StoreMaintenance(store_clean::Message),
@@ -364,17 +365,25 @@ impl App {
                     attic::available(env::var_os("PATH").as_deref()),
                 )));
             }
-            Message::OpenSettings
+            Message::OpenSettings | Message::OpenRepositorySettings
                 if self.settings_available() && matches!(self.screen, Screen::Overview) =>
             {
                 self.settings_menu_open = false;
                 self.overview.actions_menu_open = false;
+                let section = if matches!(message, Message::OpenRepositorySettings) {
+                    settings_screen::Section::Repository
+                } else {
+                    settings_screen::Section::General
+                };
                 self.screen = Screen::Settings(Box::new(settings_screen::State::new(
+                    section,
                     self.config.as_ref(),
                     self.home.as_deref(),
                     self.git_available,
                 )));
-                return self.lookup_settings_branches(None);
+                if section == settings_screen::Section::Repository {
+                    return self.lookup_settings_branches(None);
+                }
             }
             Message::Overview(overview::Message::SetBoot(boot)) => {
                 if !self.is_busy() {
@@ -487,6 +496,7 @@ impl App {
             Message::Saved(result) => return self.settings_saved(result),
             Message::OpenSettingsMenu
             | Message::OpenSettings
+            | Message::OpenRepositorySettings
             | Message::OpenCacheSettings
             | Message::Overview(overview::Message::OpenActionsMenu)
             | Message::Overview(overview::Message::OpenStoreMaintenance)

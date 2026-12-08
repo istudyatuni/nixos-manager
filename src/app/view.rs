@@ -169,6 +169,10 @@ impl App {
                             Some(Message::OpenSettings),
                         ),
                         (
+                            self.i18n.text("app-settings-menu-repository"),
+                            Some(Message::OpenRepositorySettings),
+                        ),
+                        (
                             self.i18n.text("app-settings-menu-cache"),
                             Some(Message::OpenCacheSettings),
                         ),
