@@ -520,6 +520,7 @@ async fn shift_enter_navigates_backward_in_journal_search() {
         generation: 0,
         text: "hit hit hit".into(),
         is_command: false,
+        failure: None,
     }]);
     let search = |action| Message::Overview(overview::Message::SearchJournal(action));
     let _ = app.update(search(SearchAction::Open));
@@ -579,6 +580,7 @@ async fn journal_search_input_keeps_its_width_when_the_match_number_grows() {
             generation: 0,
             is_command: false,
             text: "x".repeat(10),
+            failure: None,
         }]);
         let search = |action| Message::Overview(overview::Message::SearchJournal(action));
         let _ = app.update(search(SearchAction::Open));
@@ -616,6 +618,7 @@ async fn journal_search_scrolls_to_each_match_in_a_wrapped_line() {
         generation: 0,
         is_command: false,
         text: format!("start {} START", "word ".repeat(1200)),
+        failure: None,
     }]);
     let search = |action| Message::Overview(overview::Message::SearchJournal(action));
     let renderer = headless().await;

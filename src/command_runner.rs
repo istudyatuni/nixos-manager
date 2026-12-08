@@ -19,7 +19,7 @@ use tokio::{
     sync::mpsc,
 };
 
-use crate::session_log::{Action, ActionId, CommandLog, FailureReason, LogSender};
+use crate::session_log::{Action, ActionId, CommandFailure, CommandLog, FailureReason, LogSender};
 
 const INTERRUPT_CHAR: u8 = 3;
 pub const COMMAND_PROMPT: &str = "$ ";
@@ -29,6 +29,7 @@ pub struct LogLine {
     pub generation: u64,
     pub text: String,
     pub is_command: bool,
+    pub failure: Option<CommandFailure>,
 }
 
 #[derive(Clone)]
@@ -104,6 +105,9 @@ impl CommandRunner {
         command: Option<CommandLog>,
         reason: FailureReason,
     ) {
+        if let Some(command) = &command {
+            command.mark_failed();
+        }
         if let Some(log) = &self.session_log {
             log.fail_actions(ids.into_iter().flatten().collect(), command, reason)
                 .await;
@@ -117,15 +121,15 @@ impl CommandRunner {
         failure_reason: impl FnOnce(&T) -> Option<FailureReason>,
     ) -> T {
         let id = self.start_action(action).await;
-        let failed_command = id.map(|_| Arc::new(Mutex::new(None)));
+        let failed_command = Arc::new(Mutex::new(None));
         let runner = Self {
-            failed_command: failed_command.clone(),
+            failed_command: Some(Arc::clone(&failed_command)),
             command_log: None,
             ..self.clone()
         };
         let result = operation(runner).await;
         if let Some(reason) = failure_reason(&result) {
-            let command = failed_command.and_then(|failure| failure.lock().unwrap().take());
+            let command = failed_command.lock().unwrap().take();
             self.fail_actions([id], command, reason).await;
         }
         result
@@ -141,7 +145,7 @@ impl CommandRunner {
 
     pub fn trace_command(&self) -> Self {
         Self {
-            command_log: self.session_log.as_ref().map(|_| CommandLog::default()),
+            command_log: Some(CommandLog::default()),
             ..self.clone()
         }
     }
@@ -204,6 +208,7 @@ impl CommandRunner {
                 generation: self.generation,
                 text,
                 is_command,
+                failure: self.command_log.as_ref().map(CommandLog::failure),
             })
             .await;
     }

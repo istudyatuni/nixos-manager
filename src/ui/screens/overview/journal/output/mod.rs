@@ -286,6 +286,7 @@ mod tests {
             generation: 0,
             text: line.to_owned(),
             is_command: false,
+            failure: None,
         }));
 
         let mut view = output.view();

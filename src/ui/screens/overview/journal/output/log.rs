@@ -12,6 +12,7 @@ use iced::{
 
 use crate::{
     command_runner::{COMMAND_PROMPT, LogLine},
+    session_log::CommandFailure,
     ui::style::{colors, spacing},
 };
 
@@ -20,6 +21,7 @@ use super::search::Search;
 const LOG_CAPACITY: usize = 10_000;
 const FONT_SIZE: Pixels = Pixels(13.0);
 const LINE_HEIGHT: Pixels = Pixels(FONT_SIZE.0 * 1.3);
+const FAILURE_MARKER_WIDTH: f32 = 3.0;
 
 #[derive(Default)]
 pub(super) struct Log {
@@ -37,6 +39,7 @@ pub(super) struct Log {
 struct Line {
     text: String,
     is_command: bool,
+    failure: Option<CommandFailure>,
     drawn: bool,
     paragraph: Option<Paragraph>,
     top: f64,
@@ -68,6 +71,7 @@ impl Log {
         self.lines.extend(lines.into_iter().map(|line| Line {
             text: line.text,
             is_command: line.is_command,
+            failure: line.failure,
             drawn: false,
             paragraph: None,
             top: 0.0,
@@ -254,6 +258,22 @@ impl Log {
             let id = self.first + start + index;
             let paragraph = line.paragraph.as_ref().expect("laid-out log");
             let position = Point::new(bounds.x, y);
+            if line.failure.as_ref().is_some_and(CommandFailure::is_failed)
+                && let Some(bounds) = viewport.intersection(&Rectangle {
+                    x: bounds.x - spacing::MD,
+                    y,
+                    width: FAILURE_MARKER_WIDTH,
+                    height: paragraph.min_height().max(LINE_HEIGHT.0),
+                })
+            {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        ..renderer::Quad::default()
+                    },
+                    colors::DANGER,
+                );
+            }
             let selected_bytes = selection
                 .as_ref()
                 .filter(|range| (range.start.line..=range.end.line).contains(&id))
@@ -408,7 +428,62 @@ mod tests {
             generation: 0,
             text: text.into(),
             is_command: false,
+            failure: None,
         }
+    }
+
+    #[tokio::test]
+    async fn marks_only_the_failed_command_and_its_wrapped_output() {
+        use crate::{command_runner::CommandRunner, session_log::FailureReason};
+        use iced::advanced::renderer::Headless;
+        use tokio::{process::Command, sync::mpsc};
+
+        let (sender, mut journal) = mpsc::channel(8);
+        let runner = CommandRunner::new(sender);
+        let failed = runner.trace_command();
+        let other = runner.trace_command();
+        failed.log_command(&Command::new("failed")).await;
+        other.log_command(&Command::new("other")).await;
+        failed
+            .log_output_line(b"a diagnostic long enough to wrap across multiple visual rows")
+            .await;
+
+        let mut log = Log::default();
+        log.append(std::iter::from_fn(|| journal.try_recv().ok()));
+        let width = 120;
+        let height = log.layout(width as f32 - spacing::MD * 2.0);
+        let size = Size::new(width, (height + spacing::MD * 2.0).ceil() as u32);
+        let viewport = Rectangle::with_size(Size::new(size.width as f32, size.height as f32));
+        let bounds = viewport.shrink(spacing::MD);
+        assert!(height as f64 - log.lines[2].top > f64::from(LINE_HEIGHT.0));
+
+        let rows = [
+            bounds.y + 2.0,
+            bounds.y + log.lines[1].top as f32 + 2.0,
+            bounds.y + height - 2.0,
+        ];
+        let mut renderer =
+            <Renderer as Headless>::new(Font::DEFAULT, Pixels(13.0), Some("tiny-skia"))
+                .await
+                .expect("software renderer");
+        let mut markers = || {
+            renderer.reset(viewport);
+            log.draw(&mut renderer, bounds, viewport, false);
+            let pixels = renderer.screenshot(size, 1.0, colors::BG_DARK);
+            rows.map(|y| {
+                let row_start = 4 * y as usize * size.width as usize;
+                let gutter_end = row_start + 4 * spacing::MD as usize;
+                pixels[row_start..gutter_end]
+                    .chunks_exact(4)
+                    .take_while(|&pixel| pixel == colors::DANGER.into_rgba8())
+                    .count()
+            })
+        };
+        assert_eq!(markers(), [0, 0, 0]);
+        runner
+            .fail_actions([None], failed.command_log(), FailureReason::CommandFailed)
+            .await;
+        assert_eq!(markers(), [3, 0, 3]);
     }
 
     #[tokio::test]

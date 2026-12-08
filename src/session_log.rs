@@ -2,7 +2,10 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
 };
 
@@ -65,7 +68,19 @@ enum Entry {
 pub struct ActionId(usize);
 
 #[derive(Clone, Default)]
-pub struct CommandLog(Arc<Mutex<Vec<LineRange>>>);
+pub struct CommandLog {
+    ranges: Arc<Mutex<Vec<LineRange>>>,
+    failure: CommandFailure,
+}
+
+#[derive(Clone, Default)]
+pub struct CommandFailure(Arc<AtomicBool>);
+
+impl CommandFailure {
+    pub fn is_failed(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
 
 #[derive(Clone, Copy, Serialize)]
 struct LineRange {
@@ -74,8 +89,16 @@ struct LineRange {
 }
 
 impl CommandLog {
+    pub fn failure(&self) -> CommandFailure {
+        self.failure.clone()
+    }
+
+    pub fn mark_failed(&self) {
+        self.failure.0.store(true, Ordering::Relaxed);
+    }
+
     fn append(&self, start: usize, end: usize) {
-        let mut ranges = self.0.lock().unwrap();
+        let mut ranges = self.ranges.lock().unwrap();
         if let Some(last) = ranges.last_mut()
             && last.end + 1 == start
         {
@@ -86,7 +109,7 @@ impl CommandLog {
     }
 
     fn ranges(&self) -> Vec<LineRange> {
-        self.0.lock().unwrap().clone()
+        self.ranges.lock().unwrap().clone()
     }
 }
 
