@@ -30,7 +30,7 @@ impl<T> From<Option<T>> for Load<T> {
 
 struct Selection {
     request: u64,
-    date: DateTime<Utc>,
+    session: Session,
     log: Load<Output>,
 }
 
@@ -73,7 +73,7 @@ impl State {
         self.request += 1;
         self.selection = Some(Selection {
             request: self.request,
-            date: session.datetime,
+            session: session.clone(),
             log: Load::Pending,
         });
         Some((self.request, session))
@@ -129,13 +129,17 @@ impl State {
             buttons::secondary,
             size,
         );
-        let panel = self.menu.as_ref().map(|(_, load)| menu_panel(i18n, load));
+        let selected = self.selection.as_ref().map(|selection| &selection.session);
+        let panel = self
+            .menu
+            .as_ref()
+            .map(|(_, load)| menu_panel(i18n, load, selected));
         popup::on_click_below(trigger, panel, Message::DismissJournalHistory, Right)
     }
 
     pub(super) fn banner<'a>(&self, i18n: &I18n) -> Option<Element<'a, Message>> {
         const HEIGHT: f32 = 24.0;
-        let date = self.selection.as_ref()?.date;
+        let date = self.selection.as_ref()?.session.datetime;
         Some(
             container(
                 row![
@@ -163,7 +167,11 @@ impl State {
     }
 }
 
-fn menu_panel<'a>(i18n: &I18n, load: &Load<Vec<Session>>) -> Element<'a, Message> {
+fn menu_panel<'a>(
+    i18n: &I18n,
+    load: &Load<Vec<Session>>,
+    selected: Option<&Session>,
+) -> Element<'a, Message> {
     let (label, color) = match load {
         Load::Pending => ("overview-journal-history-loading", colors::TEXT_MUTED),
         Load::Failed => ("overview-journal-history-list-error", colors::DANGER),
@@ -190,7 +198,11 @@ fn menu_panel<'a>(i18n: &I18n, load: &Load<Vec<Session>>) -> Element<'a, Message
                             .color(colors::DANGER),
                     );
                 }
-                menu::item(label, Some(Message::SelectJournalHistory(index)))
+                menu::item(
+                    label,
+                    Some(Message::SelectJournalHistory(index)),
+                    selected.is_some_and(|selected| selected.same_file(session)),
+                )
             }));
             return container(scrollable(items).spacing(spacing::SM).height(iced::Shrink))
                 .width(230)

@@ -46,6 +46,7 @@ pub fn panel<'a, Message: Clone + 'a, const N: usize>(
                 .shaping(Shaping::Advanced)
                 .wrapping(Wrapping::WordOrGlyph),
             message,
+            false,
         )
     }))
     .width(label_width.ceil() + ITEM_PADDING.x());
@@ -58,11 +59,12 @@ pub fn panel<'a, Message: Clone + 'a, const N: usize>(
 pub fn item<'a, Message: Clone + 'a>(
     content: impl Into<Element<'a, Message>>,
     message: Option<Message>,
+    selected: bool,
 ) -> Element<'a, Message> {
     button(content)
         .width(Fill)
         .padding(ITEM_PADDING)
-        .style(buttons::menu_item)
+        .style(move |theme, status| buttons::menu_item(theme, status, selected))
         .on_press_maybe(message)
         .into()
 }

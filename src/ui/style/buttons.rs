@@ -49,10 +49,16 @@ pub fn danger(_theme: &Theme, status: button::Status) -> button::Style {
     style
 }
 
-pub fn menu_item(_theme: &Theme, status: button::Status) -> button::Style {
-    let selected = matches!(status, button::Status::Hovered | button::Status::Pressed);
+pub fn menu_item(_theme: &Theme, status: button::Status, selected: bool) -> button::Style {
+    let background = match (selected, status) {
+        (true, _) => Some(colors::BORDER.into()),
+        (false, button::Status::Hovered | button::Status::Pressed) => {
+            Some(colors::BORDER_MUTED.into())
+        }
+        _ => None,
+    };
     button::Style {
-        background: selected.then_some(colors::BORDER_MUTED.into()),
+        background,
         border: iced::Border::default().rounded(radius::CONTROL),
         text_color: if status == button::Status::Disabled {
             colors::TEXT_MUTED

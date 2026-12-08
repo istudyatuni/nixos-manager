@@ -60,6 +60,10 @@ pub fn list(current: Option<&Path>) -> io::Result<Vec<Session>> {
 }
 
 impl Session {
+    pub fn same_file(&self, other: &Self) -> bool {
+        self.history_path == other.history_path
+    }
+
     pub fn read(&self) -> io::Result<Vec<LogLine>> {
         let history = read_json::<History>(&self.history_path)?.ok_or(io::ErrorKind::NotFound)?;
         let mut ranges: Vec<_> = history
