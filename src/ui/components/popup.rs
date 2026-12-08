@@ -40,11 +40,32 @@ pub fn on_click<'a, Message: Clone + 'a>(
     dismiss: Message,
     alignment: Horizontal,
 ) -> Element<'a, Message> {
+    click(trigger, panel, dismiss, alignment, false)
+}
+
+/// Fits scrollable panels into the room below their trigger when possible.
+pub fn on_click_below<'a, Message: Clone + 'a>(
+    trigger: impl Into<Element<'a, Message>>,
+    panel: Option<Element<'a, Message>>,
+    dismiss: Message,
+    alignment: Horizontal,
+) -> Element<'a, Message> {
+    click(trigger, panel, dismiss, alignment, true)
+}
+
+fn click<'a, Message: Clone + 'a>(
+    trigger: impl Into<Element<'a, Message>>,
+    panel: Option<Element<'a, Message>>,
+    dismiss: Message,
+    alignment: Horizontal,
+    fit_below: bool,
+) -> Element<'a, Message> {
     Element::new(Anchored {
         trigger: trigger.into(),
         mode: Mode::Click(panel.as_ref().map(|_| dismiss)),
         panel: panel.unwrap_or_else(|| space().into()),
         alignment,
+        fit_below,
     })
 }
 
@@ -58,6 +79,7 @@ fn on_hover<'a, Message: Clone + 'a>(
         panel: panel.into(),
         mode: Mode::Hover,
         alignment: Horizontal::Center,
+        fit_below: false,
     })
 }
 
@@ -76,6 +98,7 @@ struct Anchored<'a, Message> {
     panel: Element<'a, Message>,
     mode: Mode<Message>,
     alignment: Horizontal,
+    fit_below: bool,
 }
 
 impl<Message: Clone> Widget<Message, Theme, Renderer> for Anchored<'_, Message> {
@@ -207,14 +230,23 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Anchored<'_, Message> 
         &'a mut self,
         tree: &'a mut Tree,
         layout: Layout<'a>,
-        _renderer: &Renderer,
+        renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'a, Message, Theme, Renderer>> {
         // Apply the parent translation so the panel follows a scrolling trigger.
         let anchor = layout.bounds() + translation;
         let behavior = match &self.mode {
-            Mode::Click(dismiss) => Behavior::Click(dismiss.as_ref()?),
+            Mode::Click(Some(dismiss)) => Behavior::Click(dismiss),
+            Mode::Click(None) => {
+                return self.trigger.as_widget_mut().overlay(
+                    &mut tree.children[0],
+                    layout,
+                    renderer,
+                    viewport,
+                    translation,
+                );
+            }
             Mode::Hover => {
                 let state = tree.state.downcast_mut::<State>();
                 state.hovering &= anchor.intersection(viewport).is_some();
@@ -230,6 +262,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Anchored<'_, Message> 
             anchor,
             behavior,
             alignment: self.alignment,
+            fit_below: self.fit_below,
         })))
     }
 }
@@ -245,18 +278,21 @@ struct Popup<'a, Message> {
     anchor: Rectangle,
     behavior: Behavior<'a, Message>,
     alignment: Horizontal,
+    fit_below: bool,
 }
 
 impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer> for Popup<'_, Message> {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
-        let panel = self.panel.layout(
-            self.tree,
-            renderer,
-            &layout::Limits::new(Size::ZERO, bounds),
-        );
-        let size = panel.size();
         let below = self.anchor.y + self.anchor.height + spacing::SM;
-        let y = if below + size.height <= bounds.height {
+        let available_below = bounds.height - below;
+        let mut limits = layout::Limits::new(Size::ZERO, bounds);
+        // Flip above if there is less than one menu row's worth of room below.
+        if self.fit_below && available_below >= 48.0 {
+            limits = limits.max_height(available_below);
+        }
+        let panel = self.panel.layout(self.tree, renderer, &limits);
+        let size = panel.size();
+        let y = if size.height <= available_below {
             below
         } else {
             self.anchor.y - spacing::SM - size.height

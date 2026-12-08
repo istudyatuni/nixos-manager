@@ -21,8 +21,18 @@ pub fn view<'a, Message: Clone + 'a>(
     on_press: Option<Message>,
     style: fn(&Theme, button::Status) -> button::Style,
 ) -> Element<'a, Message> {
+    sized(icon, label, on_press, style, SIZE)
+}
+
+pub fn sized<'a, Message: Clone + 'a>(
+    icon: impl Into<Element<'a, Message>>,
+    label: String,
+    on_press: Option<Message>,
+    style: fn(&Theme, button::Status) -> button::Style,
+    size: f32,
+) -> Element<'a, Message> {
     tooltip(
-        button(container(icon).center(SIZE))
+        button(container(icon).center(size))
             .padding(0)
             .style(style)
             .on_press_maybe(on_press),

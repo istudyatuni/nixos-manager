@@ -39,22 +39,30 @@ pub fn panel<'a, Message: Clone + 'a, const N: usize>(
         })
         .fold(0.0, f32::max);
     let items = Column::with_children(options.into_iter().map(|(label, message)| {
-        button(
+        item(
             text(label)
                 .size(TEXT_SIZE)
                 .font(Font::DEFAULT)
                 .shaping(Shaping::Advanced)
                 .wrapping(Wrapping::WordOrGlyph),
+            message,
         )
-        .width(Fill)
-        .padding(ITEM_PADDING)
-        .style(buttons::menu_item)
-        .on_press_maybe(message)
-        .into()
     }))
     .width(label_width.ceil() + ITEM_PADDING.x());
     container(items)
         .padding(spacing::SM)
         .style(containers::card)
+        .into()
+}
+
+pub fn item<'a, Message: Clone + 'a>(
+    content: impl Into<Element<'a, Message>>,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    button(content)
+        .width(Fill)
+        .padding(ITEM_PADDING)
+        .style(buttons::menu_item)
+        .on_press_maybe(message)
         .into()
 }

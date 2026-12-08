@@ -10,12 +10,18 @@ use std::{
 };
 
 use chrono::{DateTime, Local, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::config::{prepare_json, state_directory};
 
-#[derive(Clone, Copy, Serialize)]
+pub mod archive;
+
+fn directory() -> io::Result<PathBuf> {
+    Ok(state_directory()?.join("logs"))
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Download,
@@ -29,7 +35,7 @@ pub enum Action {
     UpdateCache,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureReason {
     RepositoryPathError,
@@ -80,9 +86,13 @@ impl CommandFailure {
     pub fn is_failed(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
+
+    fn mark_failed(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 struct LineRange {
     start: usize,
     end: usize,
@@ -94,7 +104,7 @@ impl CommandLog {
     }
 
     pub fn mark_failed(&self) {
-        self.failure.0.store(true, Ordering::Relaxed);
+        self.failure.mark_failed();
     }
 
     fn append(&self, start: usize, end: usize) {
@@ -114,16 +124,26 @@ impl CommandLog {
 }
 
 #[derive(Clone)]
-pub struct LogSender(mpsc::Sender<Entry>);
+pub struct LogSender {
+    entries: mpsc::Sender<Entry>,
+    history_path: Arc<Path>,
+}
 
 impl LogSender {
+    pub fn history_path(&self) -> &Path {
+        &self.history_path
+    }
+
     pub async fn line(&self, line: String, command: Option<CommandLog>) {
-        let _ = self.0.send(Entry::Line(line, command)).await;
+        let _ = self.entries.send(Entry::Line(line, command)).await;
     }
 
     pub async fn start_action(&self, action: Action) -> Option<ActionId> {
         let (started, id) = oneshot::channel();
-        self.0.send(Entry::Action(action, started)).await.ok()?;
+        self.entries
+            .send(Entry::Action(action, started))
+            .await
+            .ok()?;
         id.await.ok()
     }
 
@@ -135,7 +155,7 @@ impl LogSender {
     ) {
         if !ids.is_empty() {
             let _ = self
-                .0
+                .entries
                 .send(Entry::FailedActions {
                     ids,
                     command,
@@ -153,12 +173,16 @@ pub struct SessionLog {
 
 impl SessionLog {
     pub fn start() -> io::Result<Self> {
-        Self::start_in(&state_directory()?.join("logs"))
+        Self::start_in(&directory()?)
     }
 
     fn start_in(directory: &Path) -> io::Result<Self> {
         let mut files = Files::open(directory)?;
-        let (sender, receiver) = mpsc::channel(1024);
+        let (entries, receiver) = mpsc::channel(1024);
+        let sender = LogSender {
+            entries,
+            history_path: Arc::from(files.history_path.as_path()),
+        };
         let writer = thread::Builder::new()
             .name("session-log".into())
             .spawn(move || {
@@ -166,10 +190,7 @@ impl SessionLog {
                     eprintln!("nixos-manager: could not write session log: {error}");
                 }
             })?;
-        Ok(Self {
-            sender: LogSender(sender),
-            writer,
-        })
+        Ok(Self { sender, writer })
     }
 
     pub fn sender(&self) -> LogSender {
@@ -177,23 +198,23 @@ impl SessionLog {
     }
 
     pub fn finish(self) {
-        let _ = self.sender.0.blocking_send(Entry::Finish);
+        let _ = self.sender.entries.blocking_send(Entry::Finish);
         let _ = self.writer.join();
     }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct History {
     datetime: DateTime<Utc>,
     actions_history: Vec<ActionRecord>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct ActionRecord {
     action: Action,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     failed: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     log_lines: Vec<LineRange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failed_reason: Option<FailureReason>,

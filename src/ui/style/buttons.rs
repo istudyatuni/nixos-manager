@@ -10,6 +10,18 @@ pub fn secondary(_theme: &Theme, status: button::Status) -> button::Style {
     outlined(status, colors::TEXT)
 }
 
+pub fn bare(_theme: &Theme, status: button::Status) -> button::Style {
+    button::Style {
+        text_color: match status {
+            button::Status::Active => colors::TEXT_MUTED,
+            button::Status::Hovered => colors::TEXT,
+            button::Status::Pressed => colors::PRIMARY,
+            button::Status::Disabled => colors::TEXT_MUTED.scale_alpha(0.55),
+        },
+        ..button::Style::default()
+    }
+}
+
 pub fn highlighted(theme: &Theme, status: button::Status) -> button::Style {
     let mut style = primary(theme, status);
     style.border.color = if status == button::Status::Disabled {

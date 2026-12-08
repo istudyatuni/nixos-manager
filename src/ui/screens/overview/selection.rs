@@ -26,7 +26,8 @@ pub enum Target {
 pub struct State {
     pub actions_menu_open: bool,
     pub journal_expanded: bool,
-    pub(super) journal: journal::Output,
+    pub journal_history: journal::history::State,
+    live_journal: journal::Output,
     pub(super) working_copy: selectable_text::Label,
     pub(super) pending_checkout: Option<selectable_text::Label>,
     pub rebuild_error: Content,
@@ -39,7 +40,8 @@ impl Default for State {
         Self {
             actions_menu_open: false,
             journal_expanded: false,
-            journal: journal::Output::default(),
+            journal_history: journal::history::State::default(),
+            live_journal: journal::Output::default(),
             working_copy: selectable_text::Label::new(REPOSITORY_STATUS_SIZE),
             pending_checkout: None,
             rebuild_error: Content::new(),
@@ -92,23 +94,58 @@ impl State {
     }
 
     pub fn has_journal(&self) -> bool {
-        !self.journal.is_empty()
+        self.journal().is_some_and(|journal| !journal.is_empty())
     }
 
     pub fn journal_text(&self) -> Option<String> {
-        self.journal.text()
+        self.journal().and_then(journal::Output::text)
     }
 
     pub fn set_journal_expanded(&mut self, expanded: bool) {
+        if !self.journal_history.is_viewing() {
+            self.expand_visible_journal(expanded);
+        }
+    }
+
+    pub fn toggle_journal(&mut self) {
+        self.expand_visible_journal(!self.journal_expanded);
+    }
+
+    pub fn close_archived_journal(&mut self) {
+        self.journal_history.dismiss_menu();
+        self.journal_history.close();
+        self.journal_expanded = true;
+    }
+
+    pub(super) fn journal(&self) -> Option<&journal::Output> {
+        if self.journal_history.is_viewing() {
+            self.journal_history.output()
+        } else {
+            Some(&self.live_journal)
+        }
+    }
+
+    fn journal_mut(&mut self) -> Option<&mut journal::Output> {
+        if self.journal_history.is_viewing() {
+            self.journal_history.output_mut()
+        } else {
+            Some(&mut self.live_journal)
+        }
+    }
+
+    fn expand_visible_journal(&mut self, expanded: bool) {
         self.journal_expanded = expanded;
-        if !expanded {
-            self.journal.update_search(SearchAction::Close);
+        if !expanded && let Some(journal) = self.journal_mut() {
+            journal.update_search(SearchAction::Close);
         }
     }
 
     pub fn update_search(&mut self, action: SearchAction) -> Task<Message> {
         let open = matches!(action, SearchAction::Open);
-        self.journal.update_search(action);
+        let Some(journal) = self.journal_mut() else {
+            return Task::none();
+        };
+        journal.update_search(action);
         if open {
             self.journal_expanded = true;
             iced::widget::operation::focus(journal::SEARCH_INPUT)
@@ -118,15 +155,17 @@ impl State {
     }
 
     pub fn clear_journal(&mut self) {
-        self.journal.clear();
+        if !self.journal_history.is_viewing() {
+            self.live_journal.clear();
+        }
     }
 
     pub fn set_journal_line_limit(&mut self, limit: NonZeroUsize) {
-        self.journal.set_line_limit(limit);
+        self.live_journal.set_line_limit(limit);
     }
 
     pub fn append_journal(&mut self, lines: impl IntoIterator<Item = LogLine>) {
-        self.journal.append(lines);
+        self.live_journal.append(lines);
     }
 
     pub fn set_rebuild_error(&mut self, i18n: &I18n, run: Option<&Run>) {

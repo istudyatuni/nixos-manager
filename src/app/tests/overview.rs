@@ -372,11 +372,13 @@ async fn journal_icons_keep_alignment_and_show_tooltips_above() {
             .containers
             .iter()
             .copied()
-            .filter(|bounds| bounds.size() == Size::new(34.0, 34.0))
+            .filter(|bounds| {
+                [Size::new(34.0, 34.0), Size::new(28.0, 28.0)].contains(&bounds.size())
+            })
             .collect();
         controls.dedup();
-        let [toggle, interrupt, search, copy, clear] = controls.as_slice() else {
-            panic!("Expected five journal icon buttons, found {controls:?}");
+        let [toggle, interrupt, search, history, copy, clear] = controls.as_slice() else {
+            panic!("Expected six journal icon buttons, found {controls:?}");
         };
         let heading = labels.bounds("Логи");
         let chevron = labels.bounds(icon::glyph(if expanded {
@@ -392,7 +394,8 @@ async fn journal_icons_keep_alignment_and_show_tooltips_above() {
         assert!(toggle.x + toggle.width <= heading.x);
         assert!(heading.x + heading.width <= interrupt.x);
         assert!(interrupt.x + interrupt.width <= search.x);
-        assert!(search.x + search.width <= copy.x);
+        assert!(search.x + search.width <= history.x);
+        assert!(history.x + history.width <= copy.x);
         assert!(copy.x + copy.width <= clear.x);
         assert!(clear.x + clear.width < size.width);
 
@@ -403,10 +406,11 @@ async fn journal_icons_keep_alignment_and_show_tooltips_above() {
             toggle_label,
             "Прервать",
             "Поиск по логам (Ctrl+F)",
+            "Посмотреть старые логи",
             "Скопировать логи",
             "Очистить логи",
         ]) {
-            assert_eq!(bounds.y, toggle.y);
+            assert_eq!(bounds.center_y(), toggle.center_y());
             assert!(!labels.contains(label));
             let position = bounds.center();
             widget.update(

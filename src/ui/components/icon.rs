@@ -9,7 +9,7 @@ mod lucide {
 
 pub use lucide::{
     FONT, chevron_down, chevron_up, clear_selection, close, cloud_download, coffee, copy, help,
-    menu, play, refresh, search, settings, stop, trash,
+    history, menu, play, refresh, search, settings, stop, trash,
 };
 
 pub const TYPEFACE: Font = Font::with_name("lucide");

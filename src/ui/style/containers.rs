@@ -19,3 +19,7 @@ pub fn modal_backdrop(_theme: &Theme) -> container::Style {
 pub fn journal(_theme: &Theme) -> container::Style {
     container::Style::default().background(colors::BG_DARK)
 }
+
+pub fn journal_banner(_theme: &Theme) -> container::Style {
+    container::Style::default().background(colors::BG_RAISED)
+}

@@ -13,7 +13,7 @@ use crate::{
     git,
     i18n::I18n,
     rebuild::{self, history::Snapshot},
-    session_log::LogSender,
+    session_log::{LogSender, archive},
     store_clean::{DiskUsage, Operation, Outcome},
     ui::{
         screens::{
@@ -28,6 +28,7 @@ mod build;
 mod cache;
 mod cleanup;
 mod history;
+mod journal;
 mod repository;
 mod settings;
 mod view;
@@ -61,6 +62,7 @@ pub struct App {
     disk_usage_generation: u64,
     pending_close: Option<window::Id>,
     overview: overview::State,
+    current_session_history: Option<PathBuf>,
     commands: CommandRunner,
     checking_repository: bool,
     repository_generation: u64,
@@ -102,6 +104,8 @@ pub enum Message {
     CacheGuideOpened(bool),
     Downloaded(Result<(git::WorkingCopy, git::DownloadChange), git::Error>),
     CommandLogs(Vec<LogLine>),
+    JournalHistoryListed(u64, Option<Vec<archive::Session>>),
+    ArchivedJournalLoaded(u64, Option<Vec<LogLine>>),
     Rebuild(rebuild::Event),
     RepositoryInspected(u64, git::WorkingCopy),
 }
@@ -135,6 +139,7 @@ impl App {
             disk_usage_generation: 0,
             pending_close: None,
             overview: overview::State::default(),
+            current_session_history: log.as_ref().map(|log| log.history_path().to_owned()),
             commands: CommandRunner::new(journal).with_session_log(log),
             checking_repository: false,
             repository_generation: 0,
@@ -221,6 +226,7 @@ impl App {
         let history = matches!(self.screen, Screen::BuildHistory(_));
         if self.settings_menu_open
             || self.overview.actions_menu_open
+            || self.overview.journal_history.menu_open()
             || history
             || matches!(self.screen, Screen::StoreMaintenance)
             || cache
@@ -289,12 +295,14 @@ impl App {
                 if self.settings_available() && matches!(self.screen, Screen::Overview) =>
             {
                 self.overview.actions_menu_open = false;
+                self.overview.journal_history.dismiss_menu();
                 self.settings_menu_open = true;
             }
             Message::Overview(overview::Message::OpenActionsMenu)
                 if self.actions_available() && matches!(self.screen, Screen::Overview) =>
             {
                 self.settings_menu_open = false;
+                self.overview.journal_history.dismiss_menu();
                 self.overview.actions_menu_open = true;
             }
             Message::Overview(overview::Message::CloseActionsMenu) => {
@@ -407,11 +415,32 @@ impl App {
                 }
             }
             Message::Overview(overview::Message::ToggleJournal) => {
-                self.overview
-                    .set_journal_expanded(!self.overview.journal_expanded);
+                self.overview.toggle_journal();
             }
             Message::Overview(overview::Message::SearchJournal(action)) => {
                 return self.overview.update_search(action).map(Message::Overview);
+            }
+            Message::Overview(overview::Message::OpenJournalHistory)
+                if matches!(self.screen, Screen::Overview) =>
+            {
+                return self.open_journal_history();
+            }
+            Message::Overview(overview::Message::DismissJournalHistory) => {
+                self.overview.journal_history.dismiss_menu();
+            }
+            Message::Overview(overview::Message::SelectJournalHistory(index))
+                if matches!(self.screen, Screen::Overview) =>
+            {
+                return self.select_journal_history(index);
+            }
+            Message::Overview(overview::Message::CloseArchivedJournal) => {
+                self.overview.close_archived_journal();
+            }
+            Message::JournalHistoryListed(request, sessions) => {
+                self.overview.journal_history.list_loaded(request, sessions);
+            }
+            Message::ArchivedJournalLoaded(request, lines) => {
+                self.overview.journal_history.log_loaded(request, lines);
             }
             Message::Overview(overview::Message::CopyJournal) => {
                 return self
@@ -457,6 +486,7 @@ impl App {
                 Screen::Overview => {
                     self.settings_menu_open = false;
                     self.overview.actions_menu_open = false;
+                    self.overview.journal_history.dismiss_menu();
                 }
                 Screen::StoreMaintenance => self.screen = Screen::Overview,
                 Screen::BuildHistory(_) => {
@@ -500,7 +530,9 @@ impl App {
             | Message::OpenCacheSettings
             | Message::Overview(overview::Message::OpenActionsMenu)
             | Message::Overview(overview::Message::OpenStoreMaintenance)
-            | Message::Overview(overview::Message::OpenBuildHistory) => {}
+            | Message::Overview(overview::Message::OpenBuildHistory)
+            | Message::Overview(overview::Message::OpenJournalHistory)
+            | Message::Overview(overview::Message::SelectJournalHistory(_)) => {}
         }
         Task::none()
     }

@@ -35,6 +35,15 @@ impl Default for Output {
 }
 
 impl Output {
+    pub fn from_archive(lines: Vec<LogLine>) -> Self {
+        let mut output = Self {
+            line_limit: NonZeroUsize::MAX,
+            ..Self::default()
+        };
+        output.append(lines);
+        output
+    }
+
     pub fn is_search_open(&self) -> bool {
         self.log.borrow().search.is_some()
     }

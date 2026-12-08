@@ -3,6 +3,7 @@ use iced::{Color, color};
 pub const BG_DARK: Color = color!(0x00030e);
 pub const BG: Color = color!(0x040b1a);
 pub const BG_LIGHT: Color = color!(0x0d1626);
+pub const BG_RAISED: Color = color!(0x162238);
 pub const TEXT: Color = color!(0xd8f3ff);
 pub const TEXT_MUTED: Color = color!(0x98b2de);
 pub const HIGHLIGHT: Color = color!(0x4c648b);

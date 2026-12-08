@@ -1,7 +1,7 @@
 use fluent_bundle::FluentArgs;
 use iced::{
     Center, Color, Element, Fill, FillPortion, Font, padding,
-    widget::{column, container, row, text},
+    widget::{column, container, keyed_column, row, text},
 };
 
 use super::{Interrupt, Message, SearchAction, State};
@@ -14,6 +14,7 @@ use crate::{
     },
 };
 
+pub(super) mod history;
 mod output;
 
 pub(super) use output::Output;
@@ -24,8 +25,9 @@ pub fn view<'a>(
     run: Option<&Run>,
     interrupt: Option<&Interrupt>,
     state: &'a State,
+    compact: bool,
 ) -> Element<'a, Message> {
-    let mut content = column![controls(i18n, interrupt, state)]
+    let mut content = column![controls(i18n, interrupt, state, compact)]
         .width(Fill)
         .spacing(spacing::MD);
 
@@ -38,8 +40,13 @@ pub fn view<'a>(
                 .wrapping(text::Wrapping::WordOrGlyph),
         );
     }
-    if state.journal_expanded {
-        content = content.push(log(i18n, state));
+    let banner = state.journal_history.banner(i18n);
+    if banner.is_some() || state.journal_expanded {
+        let output = state.journal_expanded.then(|| {
+            // A different file gets its own scroll and text-selection widgets.
+            keyed_column([(state.journal_history.selection_id(), log(i18n, state))])
+        });
+        content = content.push(column![].push(banner).push(output));
     }
 
     container(content)
@@ -49,7 +56,12 @@ pub fn view<'a>(
         .into()
 }
 
-fn controls<'a>(i18n: &I18n, interrupt: Option<&Interrupt>, state: &State) -> Element<'a, Message> {
+fn controls<'a>(
+    i18n: &I18n,
+    interrupt: Option<&Interrupt>,
+    state: &State,
+    compact: bool,
+) -> Element<'a, Message> {
     let (toggle_label, arrow, top_padding) = if state.journal_expanded {
         ("overview-hide-journal", icon::chevron_up(), 0)
     } else {
@@ -72,33 +84,46 @@ fn controls<'a>(i18n: &I18n, interrupt: Option<&Interrupt>, state: &State) -> El
         )
     });
 
-    let (search_label, search_action) = if state.journal.is_search_open() {
+    let journal = state.journal();
+    let (search_label, search_action) = if journal.is_some_and(Output::is_search_open) {
         ("overview-search-close", SearchAction::Close)
     } else {
         ("overview-search-journal", SearchAction::Open)
     };
     let has_journal = state.has_journal();
+    let (size, gap) = if compact {
+        (28.0, spacing::SM)
+    } else {
+        (icon_button::SIZE, spacing::MD)
+    };
     let log_actions = row![
-        icon_button::view(
+        icon_button::sized(
             icon::search(),
             i18n.text(search_label),
-            Some(Message::SearchJournal(search_action)),
+            journal
+                .is_some()
+                .then_some(Message::SearchJournal(search_action)),
             buttons::secondary,
+            size,
         ),
-        icon_button::view(
+        state.journal_history.button(i18n, size),
+        icon_button::sized(
             icon::copy(),
             i18n.text("overview-copy-journal"),
             has_journal.then_some(Message::CopyJournal),
             buttons::secondary,
+            size,
         ),
-        icon_button::view(
+        icon_button::sized(
             icon::trash(),
             i18n.text("overview-clear-journal"),
-            has_journal.then_some(Message::ClearJournal),
+            (has_journal && !state.journal_history.is_viewing()).then_some(Message::ClearJournal),
             buttons::secondary,
+            size,
         ),
     ]
-    .spacing(spacing::MD);
+    .align_y(Center)
+    .spacing(gap);
 
     let journal_heading = row![toggle, text(i18n.text("overview-journal-title")).size(16)]
         .spacing(spacing::LG)
@@ -107,28 +132,37 @@ fn controls<'a>(i18n: &I18n, interrupt: Option<&Interrupt>, state: &State) -> El
     row![container(journal_heading).width(Fill)]
         .push(interrupt)
         .push(container(log_actions).align_right(Fill))
+        .align_y(Center)
         .spacing(spacing::MD)
         .into()
 }
 
 fn log<'a>(i18n: &I18n, state: &'a State) -> Element<'a, Message> {
-    let log: Element<'_, Message> = if state.has_journal() {
-        state.journal.view()
-    } else {
-        container(
-            text(i18n.text("overview-journal-empty"))
-                .width(Fill)
-                .size(13)
-                .color(colors::TEXT_MUTED)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        )
-        .padding(spacing::MD)
-        .into()
-    };
+    let journal = state.journal();
+    let log: Element<'_, Message> =
+        if let Some(journal) = journal.filter(|journal| !journal.is_empty()) {
+            journal.view()
+        } else {
+            let (label, color) = state
+                .journal_history
+                .notice()
+                .unwrap_or(("overview-journal-empty", colors::TEXT_MUTED));
+            container(
+                text(i18n.text(label))
+                    .width(Fill)
+                    .size(13)
+                    .color(color)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            )
+            .padding(spacing::MD)
+            .into()
+        };
 
-    let toolbar = column![].push(state.journal.search_info().map(|(query, current, total)| {
-        search_bar(i18n, &query, current, total).map(Message::SearchJournal)
-    }));
+    let toolbar = column![].push(journal.and_then(Output::search_info).map(
+        |(query, current, total)| {
+            search_bar(i18n, &query, current, total).map(Message::SearchJournal)
+        },
+    ));
     container(column![toolbar, log])
         .width(Fill)
         .style(containers::journal)

@@ -43,6 +43,10 @@ pub enum Message {
     InterruptStore(Operation),
     ToggleJournal,
     SearchJournal(SearchAction),
+    OpenJournalHistory,
+    DismissJournalHistory,
+    SelectJournalHistory(usize),
+    CloseArchivedJournal,
     CopyJournal,
     ClearJournal,
     SelectText(selection::Target, text_editor::Action),
@@ -170,6 +174,7 @@ pub fn view<'a>(
             journal_run,
             journal.interrupt.as_ref(),
             state,
+            size.width < COMPACT_WIDTH,
         ))
         .width(Fill)
         .max_width(OUTPUT_WIDTH);
