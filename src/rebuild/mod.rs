@@ -381,7 +381,12 @@ async fn rebuild<F: Future<Output = ()> + Send>(
             }
             None => Ok(()),
         },
-        Err(error) => Err(error),
+        Err(error) => {
+            if let Err(cleanup) = session.discard_empty_build() {
+                eprintln!("nixos-manager: could not remove empty build directory: {cleanup}");
+            }
+            Err(error)
+        }
     };
     if let Some(helper) = helper {
         // EOF makes the helper exit if the target could not be handed off.

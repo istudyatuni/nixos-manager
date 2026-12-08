@@ -60,6 +60,34 @@ fn build_source(branch: &str, revision: &str) -> Source {
 }
 
 #[test]
+fn failed_build_removes_only_an_empty_result_directory() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let state = temp.path().join("state");
+    let auto_roots = temp.path().join("auto");
+    let mut session = Session::open_in(&state, &auto_roots)?;
+
+    let root = session.start_build(build_source("main", "0123456789"))?;
+    let directory = root.parent().unwrap();
+    assert!(directory.is_dir());
+    session.discard_empty_build()?;
+    assert!(!directory.exists());
+    assert!(load(&state)?.pending_build.is_none());
+
+    let root = session.start_build(build_source("main", "0123456789"))?;
+    let extra = root.with_file_name("extra");
+    fs::write(&extra, "keep")?;
+    session.discard_empty_build()?;
+    assert!(extra.is_file());
+
+    fs::remove_file(extra)?;
+    symlink(temp.path().join("missing-output"), &root)?;
+    session.discard_empty_build()?;
+    assert!(root.is_symlink());
+    assert!(load(&state)?.pending_build.is_some());
+    Ok(())
+}
+
+#[test]
 fn registered_roots_recover_and_retain_builds_individually() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let state = temp.path().join("state");

@@ -326,13 +326,28 @@ impl Session {
         Ok(None)
     }
 
+    pub(super) fn discard_empty_build(&mut self) -> io::Result<()> {
+        let Some(pending) = &self.history.pending_build else {
+            return Ok(());
+        };
+        let root = self.directory.join(pending.gc_root()?);
+        match fs::remove_dir(root.parent().expect("a build root has a directory")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        self.history.pending_build = None;
+        self.save()
+    }
+
     pub(super) fn finish_build(&mut self, expected: &Path) -> io::Result<Build> {
-        let pending = self
+        let gc_root = self
             .history
             .pending_build
-            .take()
-            .expect("build in progress");
-        let gc_root = pending.gc_root()?;
+            .as_ref()
+            .expect("build in progress")
+            .gc_root()?;
         let roots = registered_roots(&self.auto_roots)?;
         if resolve_root(&self.directory.join(&gc_root), &roots)?.as_deref() != Some(expected) {
             return Err(io::Error::new(
@@ -340,6 +355,11 @@ impl Session {
                 "missing build GC root",
             ));
         }
+        let pending = self
+            .history
+            .pending_build
+            .take()
+            .expect("build in progress");
         let build = pending.complete(gc_root, expected.to_owned(), SystemTime::now().into());
         self.history.builds.retain(|entry| entry.id != build.id);
         self.history.builds.push(build.clone());
