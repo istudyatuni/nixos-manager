@@ -4,6 +4,7 @@ use std::{
     fs::File,
     io::{self, Write},
     process::{ExitStatus, Output, Stdio},
+    sync::{Arc, Mutex},
 };
 
 use rustix::{
@@ -34,6 +35,8 @@ pub struct LogLine {
 pub struct CommandRunner {
     journal: mpsc::Sender<LogLine>,
     session_log: Option<LogSender>,
+    command_log: Option<CommandLog>,
+    failed_command: Option<Arc<Mutex<Option<CommandLog>>>>,
     generation: u64,
     secret: String,
     output_redactor: Option<fn(&mut String)>,
@@ -55,9 +58,14 @@ pub struct RunningCommand {
     child: Child,
     output: BufReader<pipe::Receiver>,
     interrupted: bool,
+    command_log: Option<CommandLog>,
 }
 
 impl RunningCommand {
+    pub fn set_command_log(&mut self, log: Option<CommandLog>) {
+        self.command_log = log;
+    }
+
     pub async fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.child
             .stdin
@@ -73,6 +81,8 @@ impl CommandRunner {
         Self {
             journal,
             session_log: None,
+            command_log: None,
+            failed_command: None,
             generation: 0,
             secret: String::new(),
             output_redactor: None,
@@ -120,6 +130,39 @@ impl CommandRunner {
         result
     }
 
+    pub fn without_failure_tracking(&self) -> Self {
+        Self {
+            failed_command: None,
+            command_log: None,
+            ..self.clone()
+        }
+    }
+
+    pub fn trace_command(&self) -> Self {
+        Self {
+            command_log: self.session_log.as_ref().map(|_| CommandLog::default()),
+            ..self.clone()
+        }
+    }
+
+    pub fn command_log(&self) -> Option<CommandLog> {
+        self.command_log.clone()
+    }
+
+    pub fn remember_command_failure(&self) {
+        if let Some(failed_command) = &self.failed_command {
+            *failed_command.lock().unwrap() = self.command_log();
+        }
+    }
+
+    fn for_command(&self) -> Self {
+        if self.failed_command.is_some() && self.command_log.is_none() {
+            self.trace_command()
+        } else {
+            self.clone()
+        }
+    }
+
     pub fn with_secret(mut self, secret: String) -> Self {
         self.secret = secret;
         self
@@ -152,7 +195,7 @@ impl CommandRunner {
 
     async fn send_log(&self, text: String, is_command: bool) {
         if let Some(log) = &self.session_log {
-            log.line(text.clone()).await;
+            log.line(text.clone(), self.command_log()).await;
         }
         let _ = self
             .journal
@@ -210,10 +253,14 @@ impl CommandRunner {
         &self,
         command: &mut Command,
     ) -> Result<Output, OutputError> {
-        self.log_command(command).await;
-        let result = self.capture(command).await;
+        let runner = self.for_command();
+        runner.log_command(command).await;
+        let result = runner.capture(command).await;
         if let Err(OutputError::Launch(error) | OutputError::Wait(error)) = &result {
-            self.log(self.redact(&error.to_string())).await;
+            runner.log(runner.redact(&error.to_string())).await;
+        }
+        if !result.as_ref().is_ok_and(|output| output.status.success()) {
+            runner.remember_command_failure();
         }
         result
     }
@@ -262,14 +309,16 @@ impl CommandRunner {
         if interrupt.try_recv().is_ok() {
             return Err(RunError::Interrupted);
         }
-        self.log_command(&command).await;
+        let runner = self.for_command();
+        runner.log_command(&command).await;
         if interrupt.try_recv().is_ok() {
             return Err(RunError::Interrupted);
         }
-        match spawn_interruptible(command) {
+        match spawn_interruptible(command, runner.command_log()) {
             Ok(process) => Ok(process),
             Err(error) => {
-                self.log(self.redact(&error.to_string())).await;
+                runner.log(runner.redact(&error.to_string())).await;
+                runner.remember_command_failure();
                 Err(RunError::Launch)
             }
         }
@@ -282,13 +331,17 @@ impl CommandRunner {
         interrupt: &mut mpsc::Receiver<()>,
         mut interrupt_failed: impl FnMut() -> F + Send,
     ) -> Result<bool, RunError> {
-        let read = self.read_output(&mut process.output, None, Some(marker), |_| {});
+        let runner = Self {
+            command_log: process.command_log.clone(),
+            ..self.clone()
+        };
+        let read = runner.read_output(&mut process.output, None, Some(marker), |_| {});
         tokio::pin!(read);
         loop {
             tokio::select! {
                 biased;
                 Some(()) = interrupt.recv() => {
-                    if self.signal_interrupt(&mut process.terminal).await {
+                    if runner.signal_interrupt(&mut process.terminal).await {
                         process.interrupted = true;
                         return Err(RunError::Interrupted);
                     }
@@ -298,7 +351,8 @@ impl CommandRunner {
                     return match result {
                         Ok(found) => Ok(found),
                         Err(error) => {
-                            self.log(self.redact(&error.to_string())).await;
+                            runner.log(runner.redact(&error.to_string())).await;
+                            runner.remember_command_failure();
                             Err(RunError::Wait)
                         }
                     };
@@ -328,8 +382,9 @@ impl CommandRunner {
             process,
             interrupt,
             interrupt_failed,
-            |mut output| async move {
-                self.read_output(&mut output, None, None, on_line)
+            |mut output, runner| async move {
+                runner
+                    .read_output(&mut output, None, None, on_line)
                     .await
                     .map(|_| ())
             },
@@ -342,7 +397,7 @@ impl CommandRunner {
         process: RunningCommand,
         interrupt: &mut mpsc::Receiver<()>,
         mut interrupt_failed: impl FnMut() -> F + Send,
-        read: impl FnOnce(BufReader<pipe::Receiver>) -> R + Send,
+        read: impl FnOnce(BufReader<pipe::Receiver>, Self) -> R + Send,
     ) -> Result<ExitStatus, RunError>
     where
         F: Future<Output = ()> + Send,
@@ -353,7 +408,12 @@ impl CommandRunner {
             mut child,
             output,
             interrupted,
+            command_log,
         } = process;
+        let runner = Self {
+            command_log,
+            ..self.clone()
+        };
         drop(child.stdin.take());
         let wait = async {
             let mut interrupt_sent = interrupted;
@@ -361,7 +421,7 @@ impl CommandRunner {
                 tokio::select! {
                     result = child.wait() => break (result, interrupt_sent),
                     Some(()) = interrupt.recv(), if !interrupt_sent => {
-                        interrupt_sent = self.signal_interrupt(&mut terminal).await;
+                        interrupt_sent = runner.signal_interrupt(&mut terminal).await;
                         if !interrupt_sent {
                             interrupt_failed().await;
                         }
@@ -370,16 +430,22 @@ impl CommandRunner {
             }
         };
         let read = async {
-            if let Err(error) = read(output).await {
-                self.log(self.redact(&error.to_string())).await;
+            if let Err(error) = read(output, runner.clone()).await {
+                runner.log(runner.redact(&error.to_string())).await;
             }
         };
         let ((status, interrupt_sent), ()) = tokio::join!(wait, read);
         match status {
             Ok(_) if interrupt_sent => Err(RunError::Interrupted),
-            Ok(status) => Ok(status),
+            Ok(status) => {
+                if !status.success() {
+                    runner.remember_command_failure();
+                }
+                Ok(status)
+            }
             Err(error) => {
-                self.log(self.redact(&error.to_string())).await;
+                runner.log(runner.redact(&error.to_string())).await;
+                runner.remember_command_failure();
                 Err(RunError::Wait)
             }
         }
@@ -449,7 +515,10 @@ impl CommandRunner {
     }
 }
 
-fn spawn_interruptible(mut command: Command) -> io::Result<RunningCommand> {
+fn spawn_interruptible(
+    mut command: Command,
+    command_log: Option<CommandLog>,
+) -> io::Result<RunningCommand> {
     let terminal = attach_terminal(&mut command)?;
     // A shared pipe preserves write order across stdout and stderr.
     let (reader, writer) = io::pipe()?;
@@ -460,6 +529,7 @@ fn spawn_interruptible(mut command: Command) -> io::Result<RunningCommand> {
         child,
         output: BufReader::new(output),
         interrupted: false,
+        command_log,
     })
 }
 

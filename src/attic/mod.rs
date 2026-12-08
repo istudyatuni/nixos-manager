@@ -313,40 +313,48 @@ async fn run(
         // Attic can report failed config writes in tracing output while exiting successfully.
         command.env("RUST_LOG", "warn");
     }
-    let output = timeout(duration, runner.output_with_error_kind(command))
-        .await
-        .map_err(|_| failure(FailureKind::Timeout))?
-        .map_err(|error| {
-            failure(match error {
-                OutputError::Launch(_) => FailureKind::Launch,
-                OutputError::Wait(_) => FailureKind::Cli,
-            })
-        })?;
+    let runner = runner.trace_command();
+    let result = async {
+        let output = timeout(duration, runner.output_with_error_kind(command))
+            .await
+            .map_err(|_| failure(FailureKind::Timeout))?
+            .map_err(|error| {
+                failure(match error {
+                    OutputError::Launch(_) => FailureKind::Launch,
+                    OutputError::Wait(_) => FailureKind::Cli,
+                })
+            })?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-    let diagnostic = |message: &str| stdout.contains(message) || stderr.contains(message);
-    if login
-        && (diagnostic("could not save modified configuration")
-            || diagnostic("could not get config path"))
-    {
-        return Err(failure(FailureKind::ConfigWrite));
-    }
+        let stdout = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+        let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        let diagnostic = |message: &str| stdout.contains(message) || stderr.contains(message);
+        if login
+            && (diagnostic("could not save modified configuration")
+                || diagnostic("could not get config path"))
+        {
+            return Err(failure(FailureKind::ConfigWrite));
+        }
 
-    if output.status.success() {
-        Ok(())
-    } else if diagnostic("error: unauthorized") || diagnostic("error: forbidden") {
-        Err(failure(FailureKind::AccessDenied))
-    } else if stage != Stage::VerifyCache
-        && (diagnostic("permission denied")
-            || diagnostic("read-only file system")
-            || diagnostic("no space left on device")
-            || diagnostic("failed to write"))
-    {
-        Err(failure(FailureKind::ConfigWrite))
-    } else {
-        Err(failure(FailureKind::Cli))
+        if output.status.success() {
+            Ok(())
+        } else if diagnostic("error: unauthorized") || diagnostic("error: forbidden") {
+            Err(failure(FailureKind::AccessDenied))
+        } else if stage != Stage::VerifyCache
+            && (diagnostic("permission denied")
+                || diagnostic("read-only file system")
+                || diagnostic("no space left on device")
+                || diagnostic("failed to write"))
+        {
+            Err(failure(FailureKind::ConfigWrite))
+        } else {
+            Err(failure(FailureKind::Cli))
+        }
     }
+    .await;
+    if result.is_err() {
+        runner.remember_command_failure();
+    }
+    result
 }
 
 fn redact_config_diagnostics(line: &mut String) {

@@ -157,10 +157,14 @@ async fn synchronize_checkout(
     tracking_ref: &str,
 ) -> Result<(Vec<u8>, DownloadChange), Error> {
     require_clean(runner, &config.path).await?;
-    let previous_head = if current_branch(runner, &config.path).await.ok().as_deref()
+    let comparison = runner.without_failure_tracking();
+    let previous_head = if current_branch(&comparison, &config.path)
+        .await
+        .ok()
+        .as_deref()
         == Some(config.branch.as_bytes())
     {
-        revision(runner, &config.path, "HEAD").await.ok()
+        revision(&comparison, &config.path, "HEAD").await.ok()
     } else {
         None
     };

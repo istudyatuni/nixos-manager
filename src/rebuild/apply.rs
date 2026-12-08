@@ -130,7 +130,10 @@ pub(super) async fn apply<F: Future<Output = ()> + Send>(
             register
                 .args(["--profile", SYSTEM_PROFILE, "--set"])
                 .arg(path);
-            runner.log_command(&register).await;
+            let registration = runner.trace_command();
+            registration.log_command(&register).await;
+            command_log = registration.command_log();
+            helper.set_command_log(command_log.clone());
             send(&mut helper, &input, interrupt).await?;
             if !runner
                 .wait_for_marker(&mut helper, REGISTERED, interrupt, || {
@@ -140,6 +143,8 @@ pub(super) async fn apply<F: Future<Output = ()> + Send>(
             {
                 return Ok(false);
             }
+            command_log = None;
+            helper.set_command_log(None);
             on_registered()?;
             input.clear();
         }
@@ -158,7 +163,10 @@ pub(super) async fn apply<F: Future<Output = ()> + Send>(
         }
         let mut activate = Command::new(path.join(SWITCH));
         activate.arg(mode.argument());
-        runner.log_command(&activate).await;
+        let switching = runner.trace_command();
+        switching.log_command(&activate).await;
+        command_log = switching.command_log();
+        helper.set_command_log(command_log.clone());
         input.extend_from_slice(APPLY);
         input.push(b'\n');
         send(&mut helper, &input, interrupt).await?;

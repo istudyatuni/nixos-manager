@@ -417,10 +417,11 @@ async fn build<F: Future<Output = ()> + Send>(
         .arg(&root)
         .arg(selector)
         .stdin(std::process::Stdio::null());
+    let sleep_runner = runner.without_failure_tracking();
     let inhibitor = tokio::select! {
         biased;
         Some(()) = interrupt.recv() => return Err(Error::Interrupted),
-        inhibitor = sleep::inhibit(runner) => inhibitor,
+        inhibitor = sleep::inhibit(&sleep_runner) => inhibitor,
     };
     if inhibitor.is_some() {
         emit(Event::SleepInhibited(true)).await;
@@ -432,7 +433,7 @@ async fn build<F: Future<Output = ()> + Send>(
                 process,
                 interrupt,
                 || emit(Event::InterruptFailed),
-                |output| progress::read(output, runner, emit),
+                |output, runner| async move { progress::read(output, &runner, emit).await },
             )
             .await
     }

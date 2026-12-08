@@ -78,12 +78,13 @@ impl CommandRunner {
         if interrupt.try_recv().is_ok() {
             return Err(RunError::Interrupted);
         }
+        let runner = self.for_command();
         let line = format!(
             "{COMMAND_PROMPT}{} | {}",
             self.command_line(&producer),
             self.command_line(&consumer)
         );
-        self.send_log(line, true).await;
+        runner.send_log(line, true).await;
         if interrupt.try_recv().is_ok() {
             return Err(RunError::Interrupted);
         }
@@ -96,7 +97,8 @@ impl CommandRunner {
         } = match Pipeline::spawn(producer, consumer).await {
             Ok(pipeline) => pipeline,
             Err(error) => {
-                self.log(self.redact(&error.to_string())).await;
+                runner.log(runner.redact(&error.to_string())).await;
+                runner.remember_command_failure();
                 return Err(RunError::Launch);
             }
         };
@@ -114,7 +116,7 @@ impl CommandRunner {
                         match kill_process_group(group, Signal::INT) {
                             Ok(()) => interrupted = true,
                             Err(error) => {
-                                self.log(self.redact(&error.to_string())).await;
+                                runner.log(runner.redact(&error.to_string())).await;
                                 interrupt_failed().await;
                             }
                         }
@@ -124,7 +126,7 @@ impl CommandRunner {
         };
         let (((first, second), interrupted), diagnostics, parsed) = tokio::join!(
             wait,
-            self.read_output(&mut stderr, None, None, |_| {}),
+            runner.read_output(&mut stderr, None, None, |_| {}),
             read
         );
         if interrupted {
@@ -138,9 +140,15 @@ impl CommandRunner {
             Ok((status, parsed.map_err(io::Error::other)??))
         })();
         match result {
-            Ok(output) => Ok(output),
+            Ok((status, parsed)) => {
+                if !status.success() {
+                    runner.remember_command_failure();
+                }
+                Ok((status, parsed))
+            }
             Err(error) => {
-                self.log(self.redact(&error.to_string())).await;
+                runner.log(runner.redact(&error.to_string())).await;
+                runner.remember_command_failure();
                 Err(RunError::Wait)
             }
         }

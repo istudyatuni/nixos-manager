@@ -2,6 +2,7 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     thread::{self, JoinHandle},
 };
 
@@ -26,7 +27,7 @@ pub enum Action {
 }
 
 enum Entry {
-    Line(String),
+    Line(String, Option<CommandLog>),
     Action(Action, oneshot::Sender<ActionId>),
     FailedActions(Vec<ActionId>, Option<CommandLog>),
     Finish,
@@ -65,8 +66,8 @@ impl CommandLog {
 pub struct LogSender(mpsc::Sender<Entry>);
 
 impl LogSender {
-    pub async fn line(&self, line: String) {
-        let _ = self.0.send(Entry::Line(line)).await;
+    pub async fn line(&self, line: String, command: Option<CommandLog>) {
+        let _ = self.0.send(Entry::Line(line, command)).await;
     }
 
     pub async fn start_action(&self, action: Action) -> Option<ActionId> {
@@ -134,6 +135,7 @@ struct ActionRecord {
 
 struct Files {
     log: BufWriter<File>,
+    lines_written: usize,
     history_path: PathBuf,
     history: History,
 }
@@ -158,6 +160,7 @@ impl Files {
         };
         Ok(Self {
             log: BufWriter::new(log),
+            lines_written: 0,
             history_path,
             history,
         })
@@ -166,7 +169,14 @@ impl Files {
     fn write(&mut self, mut receiver: mpsc::Receiver<Entry>) -> io::Result<()> {
         while let Some(entry) = receiver.blocking_recv() {
             match entry {
-                Entry::Line(line) => writeln!(self.log, "{line}")?,
+                Entry::Line(line, command) => {
+                    writeln!(self.log, "{line}")?;
+                    let start = self.lines_written + 1;
+                    self.lines_written = start + line.bytes().filter(|&byte| byte == b'\n').count();
+                    if let Some(command) = command {
+                        command.append(start, self.lines_written);
+                    }
+                }
                 Entry::Action(action, started) => {
                     let id = ActionId(self.history.actions_history.len());
                     self.history.actions_history.push(ActionRecord {
@@ -228,8 +238,8 @@ mod tests {
                 let first_command = runner.trace_command();
                 let mut command = Command::new("printf");
                 command.args(["%s\n", "test-secret"]);
-                runner.log_command(&command).await;
-                runner.log_output_line(b"test-secret").await;
+                first_command.log_command(&command).await;
+                first_command.log_output_line(b"test-secret").await;
                 assert_eq!(journal.recv().await.unwrap().generation, 0);
                 assert_eq!(journal.recv().await.unwrap().text, "***");
 
@@ -254,6 +264,28 @@ mod tests {
                     .fail_actions([first_build], first_command.command_log())
                     .await;
                 runner.log_output_line(b"another build").await;
+                let missing = path.join("missing-command");
+                let error = runner
+                    .track_action(
+                        Action::Estimate,
+                        |runner| async move { runner.output(&mut Command::new(missing)).await },
+                        Result::is_err,
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::NotFound);
+                let output = runner
+                    .track_action(
+                        Action::Clean,
+                        |runner| async move {
+                            let mut command = Command::new("sh");
+                            command.args(["-c", "printf 'cleanup failed\\n' >&2; exit 1"]);
+                            runner.output(&mut command).await.unwrap()
+                        },
+                        |output| !output.status.success(),
+                    )
+                    .await;
+                assert_eq!(output.status.code(), Some(1));
             });
         first.finish();
         second.finish();
@@ -269,7 +301,9 @@ mod tests {
                     assert_eq!(history, json!({ "actions_history": [] }));
                 } else {
                     assert!(log.starts_with("$ printf "));
-                    assert!(log.ends_with("\n***\nanother build\n"));
+                    assert!(log.contains("\n***\ninterleaved\nother line\nfailed output\nmore failed output\nanother build\n"));
+                    assert_eq!(log.lines().count(), 11);
+                    assert!(log.ends_with("\ncleanup failed\n"));
                     assert!(!log.contains("test-secret"));
                     assert_eq!(
                         history,
@@ -282,7 +316,15 @@ mod tests {
                                 { "action": "boot", "failed": true },
                                 { "action": "activate", "failed": true },
                                 { "action": "rollback", "failed": true },
-                                { "action": "build" }
+                                { "action": "build" },
+                                {
+                                    "action": "estimate", "failed": true,
+                                    "log_lines": [{ "start": 8, "end": 9 }]
+                                },
+                                {
+                                    "action": "clean", "failed": true,
+                                    "log_lines": [{ "start": 10, "end": 11 }]
+                                }
                             ]
                         }),
                     );
