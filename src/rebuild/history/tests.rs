@@ -60,20 +60,76 @@ fn build_source(branch: &str, revision: &str) -> Source {
 }
 
 #[test]
+fn new_build_roots_use_the_branch_and_commit_in_a_single_path_component() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut session = Session::open_in(temp.path(), &temp.path().join("auto"))?;
+    let first = session.start_build(build_source("feature/обновление_v1.2", "0123456789"), None)?;
+    let id = first
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let suffix = id
+        .strip_prefix("gen-feature-обновление_v1.2-01234567-")
+        .unwrap();
+    assert!(!suffix.is_empty());
+    assert!(suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    assert_eq!(first, session.directory.join(result_link(id)?));
+
+    session.discard_empty_build()?;
+    let dirty = session.start_build(
+        Source::Built {
+            branch: Some("main".into()),
+            revision: None,
+        },
+        Some("fedcba9876"),
+    )?;
+    assert!(
+        dirty
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("gen-main-fedcba98-")
+    );
+    let pending = session.history.pending_build.as_ref().unwrap();
+    assert!(matches!(
+        pending.source,
+        Source::Built { revision: None, .. }
+    ));
+
+    let long_branch = "я".repeat(160);
+    assert_eq!(
+        build_directory_prefix(&build_source(&long_branch, "0123456789"), None),
+        format!("gen-{}-01234567-", "я".repeat(40)),
+    );
+    assert_eq!(
+        result_link("gen-Ab123")?,
+        Path::new("builds/gen-Ab123/result")
+    );
+    assert!(result_link("gen-main/../../other").is_err());
+    Ok(())
+}
+
+#[test]
 fn failed_build_removes_only_an_empty_result_directory() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let state = temp.path().join("state");
     let auto_roots = temp.path().join("auto");
     let mut session = Session::open_in(&state, &auto_roots)?;
 
-    let root = session.start_build(build_source("main", "0123456789"))?;
+    let root = session.start_build(build_source("main", "0123456789"), None)?;
     let directory = root.parent().unwrap();
     assert!(directory.is_dir());
     session.discard_empty_build()?;
     assert!(!directory.exists());
     assert!(load(&state)?.pending_build.is_none());
 
-    let root = session.start_build(build_source("main", "0123456789"))?;
+    let root = session.start_build(build_source("main", "0123456789"), None)?;
     let extra = root.with_file_name("extra");
     fs::write(&extra, "keep")?;
     session.discard_empty_build()?;
@@ -97,14 +153,14 @@ fn registered_roots_recover_and_retain_builds_individually() -> io::Result<()> {
     fs::create_dir(&store_path)?;
 
     let mut session = Session::open_in(&state, &auto_roots)?;
-    let first_root = session.start_build(build_source("release", "0123456780"))?;
+    let first_root = session.start_build(build_source("release", "0123456780"), None)?;
     symlink(&store_path, &first_root)?;
     let first_registration = auto_roots.join("first");
     symlink(&first_root, &first_registration)?;
     let first = session.finish_build(&store_path)?;
     assert!(first.built_at.is_some());
 
-    let pending_root = session.start_build(build_source("release", "0123456789"))?;
+    let pending_root = session.start_build(build_source("release", "0123456789"), None)?;
     let pending_registration = auto_roots.join("pending");
     symlink(&store_path, &pending_root)?;
     symlink(&pending_root, &pending_registration)?;
@@ -149,11 +205,11 @@ fn rebuilding_a_commit_updates_only_the_latest_legacy_entry() -> io::Result<()> 
     fs::create_dir(&store_path)?;
 
     let mut session = Session::open_in(&state, &auto_roots)?;
-    let first_root = session.start_build(build_source("release", "0123456780"))?;
+    let first_root = session.start_build(build_source("release", "0123456780"), None)?;
     symlink(&store_path, &first_root)?;
     symlink(&first_root, auto_roots.join("first"))?;
     let first = session.finish_build(&store_path)?;
-    let latest_root = session.start_build(build_source("release", "0123456789"))?;
+    let latest_root = session.start_build(build_source("release", "0123456789"), None)?;
     assert_ne!(first_root, latest_root);
     symlink(&store_path, &latest_root)?;
     symlink(&latest_root, auto_roots.join("latest"))?;
@@ -166,7 +222,7 @@ fn rebuilding_a_commit_updates_only_the_latest_legacy_entry() -> io::Result<()> 
 
     let mut session = Session::open_in(&state, &auto_roots)?;
     assert_eq!(session.history.builds.len(), 2);
-    let root = session.start_build(build_source("main", "0123456789"))?;
+    let root = session.start_build(build_source("main", "0123456789"), None)?;
     assert_eq!(root, latest_root);
     let rebuilt = session.finish_build(&store_path)?;
     assert_eq!(rebuilt.id, latest.id);
@@ -199,12 +255,12 @@ fn interrupted_rebuild_recovers_only_when_the_result_changes() -> io::Result<()>
     fs::create_dir(&replacement)?;
 
     let mut session = Session::open_in(&state, &auto_roots)?;
-    let root = session.start_build(build_source("release", "0123456789"))?;
+    let root = session.start_build(build_source("release", "0123456789"), None)?;
     symlink(&original, &root)?;
     symlink(&root, auto_roots.join("result"))?;
     let first = session.finish_build(&original)?;
     assert_eq!(
-        session.start_build(build_source("main", "0123456789"))?,
+        session.start_build(build_source("main", "0123456789"), None)?,
         root
     );
     drop(session);
@@ -218,7 +274,7 @@ fn interrupted_rebuild_recovers_only_when_the_result_changes() -> io::Result<()>
     );
     assert!(session.history.pending_build.is_none());
     assert_eq!(
-        session.start_build(build_source("main", "0123456789"))?,
+        session.start_build(build_source("main", "0123456789"), None)?,
         root
     );
     fs::remove_file(&root)?;
@@ -237,7 +293,7 @@ fn interrupted_rebuild_recovers_only_when_the_result_changes() -> io::Result<()>
 
     fs::remove_file(&root)?;
     assert_ne!(
-        session.start_build(build_source("main", "0123456789"))?,
+        session.start_build(build_source("main", "0123456789"), None)?,
         root
     );
     Ok(())

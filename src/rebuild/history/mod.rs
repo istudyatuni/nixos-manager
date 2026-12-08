@@ -271,13 +271,20 @@ impl Session {
                 .any(|build| build.store_path == path)
     }
 
-    pub(super) fn start_build(&mut self, source: Source) -> io::Result<PathBuf> {
+    pub(super) fn start_build(
+        &mut self,
+        source: Source,
+        head: Option<&str>,
+    ) -> io::Result<PathBuf> {
         let (id, directory) = match self.reusable_build_id(&source)? {
             Some(id) => (id, None),
             None => {
                 let builds = self.directory.join("builds");
                 fs::create_dir_all(&builds)?;
-                let directory = tempfile::Builder::new().prefix("gen-").tempdir_in(builds)?;
+                let prefix = build_directory_prefix(&source, head);
+                let directory = tempfile::Builder::new()
+                    .prefix(&prefix)
+                    .tempdir_in(builds)?;
                 let id = directory
                     .path()
                     .file_name()
@@ -588,10 +595,44 @@ fn load(directory: &Path) -> io::Result<History> {
     Ok(history)
 }
 
+fn build_directory_prefix(source: &Source, head: Option<&str>) -> String {
+    let Source::Built { branch, revision } = source else {
+        return "gen-imported-".into();
+    };
+    let branch = branch.as_deref().unwrap_or("detached");
+    let branch: String = branch[..branch.floor_char_boundary(80)]
+        .chars()
+        .map(|character| {
+            if valid_build_id_character(character) {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let branch = if branch.trim_matches('-').is_empty() {
+        "unknown"
+    } else {
+        &branch
+    };
+    let commit = revision
+        .as_deref()
+        .or(head)
+        .filter(|commit| !commit.is_empty() && commit.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(|commit| commit.get(..8).unwrap_or(commit))
+        .unwrap_or("unknown");
+    format!("gen-{branch}-{commit}-")
+}
+
+fn valid_build_id_character(character: char) -> bool {
+    character.is_alphanumeric() || matches!(character, '-' | '_' | '.')
+}
+
 fn result_link(id: &str) -> io::Result<PathBuf> {
-    if id.strip_prefix("gen-").is_some_and(|suffix| {
-        !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    }) {
+    if id
+        .strip_prefix("gen-")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(valid_build_id_character))
+    {
         Ok(Path::new("builds").join(id).join("result"))
     } else {
         Err(io::Error::new(

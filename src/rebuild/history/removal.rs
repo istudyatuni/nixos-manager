@@ -182,10 +182,13 @@ mod tests {
         let mut session = Session::open_in(&state, &auto_roots)?;
         let mut target = Target::new(&output);
         for name in ["one", "two"] {
-            let root = session.start_build(Source::Built {
-                branch: None,
-                revision: None,
-            })?;
+            let root = session.start_build(
+                Source::Built {
+                    branch: None,
+                    revision: None,
+                },
+                None,
+            )?;
             symlink(&output, &root)?;
             symlink(&root, auto_roots.join(name))?;
             target.builds.push(session.finish_build(&output)?);

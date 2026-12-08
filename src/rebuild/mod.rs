@@ -343,10 +343,11 @@ async fn rebuild<F: Future<Output = ()> + Send>(
         };
     }
 
-    let head = status.clean_head();
-    let selector = system_selector(config, head).await?;
+    let revision = status.clean_head();
+    let selector = system_selector(config, revision).await?;
+    let head = status.commit.as_deref();
     let source = history::Source::Built {
-        revision: head.map(str::to_owned),
+        revision: revision.map(str::to_owned),
         branch: status.branch,
     };
     // Authorize before a combined run so a cancelled prompt does not start a build.
@@ -360,7 +361,7 @@ async fn rebuild<F: Future<Output = ()> + Send>(
             |runner| {
                 let session = &mut *session;
                 let interrupt = &mut *interrupt;
-                async move { build(&runner, session, selector, source, interrupt, emit).await }
+                async move { build(&runner, session, selector, source, head, interrupt, emit).await }
             },
             action_failure_reason,
         )
@@ -402,11 +403,12 @@ async fn build<F: Future<Output = ()> + Send>(
     session: &mut history::Session,
     selector: OsString,
     source: history::Source,
+    head: Option<&str>,
     interrupt: &mut mpsc::Receiver<()>,
     emit: &(impl Fn(Event) -> F + Sync),
 ) -> Result<Arc<Build>, Error> {
     emit(Event::Started(Step::Build)).await;
-    let root = session.start_build(source).map_err(history_error)?;
+    let root = session.start_build(source, head).map_err(history_error)?;
     let mut command = Command::new(NIX);
     command
         .args([
@@ -485,9 +487,12 @@ async fn apply_ready<F: Future<Output = ()> + Send>(
         if let Some(previous) = to_pin {
             emit(Event::Started(Step::History)).await;
             let root = session
-                .start_build(history::Source::Imported {
-                    discovered_at: std::time::SystemTime::now().into(),
-                })
+                .start_build(
+                    history::Source::Imported {
+                        discovered_at: std::time::SystemTime::now().into(),
+                    },
+                    None,
+                )
                 .map_err(history_error)?;
             let mut command = Command::new(NIX_STORE);
             command
