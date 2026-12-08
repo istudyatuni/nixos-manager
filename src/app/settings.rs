@@ -195,6 +195,7 @@ impl App {
         match result {
             Ok(config) => {
                 self.i18n.set_language(config.language);
+                self.overview.set_journal_line_limit(config.log_line_limit);
                 if self.config.as_ref().is_some_and(|previous| {
                     previous.path != config.path
                         || previous.repository != config.repository

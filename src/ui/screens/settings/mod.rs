@@ -1,5 +1,6 @@
 use std::{
     fmt,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 
@@ -12,8 +13,8 @@ use iced::{
 
 use crate::{
     config::{
-        CONFIG_DIRECTORY, Config, DEFAULT_REPO_PATH, RepositoryUrlError, SaveError, UI_SCALES,
-        display_repo_path, github_repository, valid_branch, valid_token,
+        CONFIG_DIRECTORY, Config, DEFAULT_REPO_PATH, MIN_LOG_LINE_LIMIT, RepositoryUrlError,
+        SaveError, UI_SCALES, display_repo_path, github_repository, valid_branch, valid_token,
     },
     git::{self, Branch, RemoteBranchesError, RemoteRefs},
     i18n::{I18n, LanguagePreference},
@@ -32,6 +33,7 @@ use repository_input::RepositoryInput;
 pub enum Message {
     LanguageChanged(LanguagePreference),
     ScaleChanged(u16),
+    LogLineLimitChanged(String),
     RepositoryChanged(String),
     RepositoryBlurred,
     TokenChanged(String),
@@ -101,6 +103,7 @@ impl<T, Query> Lookup<T, Query> {
 pub struct State {
     original: Box<Config>,
     draft: Config,
+    log_line_limit_input: String,
     error: Option<SaveError>,
     saving: bool,
     git_available: bool,
@@ -131,6 +134,7 @@ impl State {
             token_invalid: false,
             branch_invalid: false,
             show_access_errors: false,
+            log_line_limit_input: draft.log_line_limit.to_string(),
             draft,
             error: None,
             saving: false,
@@ -164,11 +168,18 @@ impl State {
     }
 
     fn has_changes(&self) -> bool {
-        self.draft != *self.original
+        self.draft != *self.original || self.log_line_limit_invalid()
+    }
+
+    fn log_line_limit_invalid(&self) -> bool {
+        parse_log_line_limit(&self.log_line_limit_input).is_none()
     }
 
     fn can_save(&self, operation_idle: bool) -> bool {
-        operation_idle && !self.saving && self.has_changes()
+        operation_idle
+            && !self.saving
+            && self.draft != *self.original
+            && !self.log_line_limit_invalid()
     }
 
     fn can_dismiss_from_backdrop(&self) -> bool {
@@ -479,6 +490,12 @@ impl State {
                 return Action::PreviewLanguage(value);
             }
             Message::ScaleChanged(value) => self.draft.ui_scale = value,
+            Message::LogLineLimitChanged(value) => {
+                if let Some(limit) = parse_log_line_limit(&value) {
+                    self.draft.log_line_limit = limit;
+                }
+                self.log_line_limit_input = value;
+            }
             Message::RepositoryChanged(value) => {
                 let repository = github_repository(value.trim());
                 if !same_repository(
@@ -705,6 +722,31 @@ impl State {
             scale_field(i18n, self.draft.ui_scale, editing),
         ]
         .spacing(spacing::LG);
+        let log_line_limit_invalid = self.log_line_limit_invalid();
+        let log_line_limit = text_input("", &self.log_line_limit_input)
+            .width(176)
+            .digits_only()
+            .invalid(log_line_limit_invalid)
+            .on_input_maybe(editing.then_some(Message::LogLineLimitChanged))
+            .on_submit_maybe(submit.clone());
+        let logs = column![
+            text(i18n.text("settings-logs-section")).size(18),
+            row![
+                text(i18n.text("settings-log-line-limit")).size(14),
+                space().width(Fill),
+                Element::from(log_line_limit),
+            ]
+            .align_y(Center)
+            .spacing(spacing::LG),
+        ]
+        .push(log_line_limit_invalid.then(|| {
+            let mut args = FluentArgs::new();
+            args.set("min", MIN_LOG_LINE_LIMIT.get());
+            text(i18n.with_args("settings-log-line-limit-invalid", &args))
+                .size(13)
+                .color(colors::DANGER)
+        }))
+        .spacing(spacing::LG);
         let repository = column![
             text(i18n.text("settings-repository-section")).size(18),
             repository,
@@ -731,7 +773,7 @@ impl State {
         ]
         .spacing(spacing::XL);
 
-        let form = column![interface, repository].spacing(spacing::XL);
+        let form = column![interface, logs, repository].spacing(spacing::XL);
 
         let mut footer = Column::new().spacing(spacing::MD);
         if let Some(error) = self.error {
@@ -872,6 +914,14 @@ fn same_repository(first: &str, second: &str) -> bool {
     first.eq_ignore_ascii_case(second)
 }
 
+fn parse_log_line_limit(input: &str) -> Option<NonZeroUsize> {
+    input
+        .trim()
+        .parse()
+        .ok()
+        .filter(|&limit| limit >= MIN_LOG_LINE_LIMIT)
+}
+
 fn field<'a>(label: String, input: impl Into<Element<'a, Message>>) -> Column<'a, Message> {
     column![text(label).size(14), input.into()].spacing(spacing::SM)
 }
@@ -903,6 +953,21 @@ fn error_text(i18n: &I18n, error: SaveError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_line_limit_requires_a_changed_integer_at_or_above_the_minimum() {
+        let mut state = State::new(None, None, false);
+        for value in ["10000", "0", "99", "100x", "", "-1"] {
+            state.update(Message::LogLineLimitChanged(value.into()), true);
+            assert!(matches!(state.update(Message::Save, true), Action::None));
+        }
+
+        state.update(Message::LogLineLimitChanged("100".into()), true);
+        let Action::Save(config) = state.update(Message::Save, true) else {
+            panic!("expected the new limit to be saved");
+        };
+        assert_eq!(config.log_line_limit.get(), 100);
+    }
 
     #[test]
     fn saving_a_new_repository_only_requests_head() {

@@ -10,6 +10,119 @@ use iced::{
 use super::{input_state, text_input};
 
 #[tokio::test]
+async fn digit_input_filters_keyboard_clipboard_and_input_method_text() {
+    struct Clipboard(&'static str);
+
+    impl clipboard::Clipboard for Clipboard {
+        fn read(&self, _: clipboard::Kind) -> Option<String> {
+            Some(self.0.into())
+        }
+
+        fn write(&mut self, _: clipboard::Kind, _: String) {}
+    }
+
+    let renderer = <Renderer as Headless>::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .expect("software renderer");
+    let viewport = Rectangle::with_size(Size::new(240.0, 40.0));
+    let press = |key: keyboard::Key, physical_key, modifiers, text| {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: key::Physical::Code(physical_key),
+            location: keyboard::Location::Standard,
+            modifiers,
+            repeat: false,
+            text,
+        })
+    };
+    let paste = press(
+        keyboard::Key::Character("v".into()),
+        key::Code::KeyV,
+        Modifiers::COMMAND,
+        None,
+    );
+    let middle_click = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle));
+    for (event, initial, clipboard, result) in [
+        (
+            press(
+                keyboard::Key::Character("a".into()),
+                key::Code::KeyA,
+                Modifiers::NONE,
+                Some("a".into()),
+            ),
+            "100",
+            "",
+            None,
+        ),
+        (
+            press(
+                keyboard::Key::Character("7".into()),
+                key::Code::Digit7,
+                Modifiers::NONE,
+                Some("7".into()),
+            ),
+            "100",
+            "",
+            Some("7"),
+        ),
+        (
+            press(
+                keyboard::Key::Named(key::Named::Backspace),
+                key::Code::Backspace,
+                Modifiers::NONE,
+                None,
+            ),
+            "100",
+            "",
+            Some(""),
+        ),
+        (paste.clone(), "100", "abc", None),
+        (paste, "100", "+1 200", Some("1200")),
+        (middle_click, "", "1a2", Some("12")),
+        (
+            Event::InputMethod(input_method::Event::Commit("1é50０".into())),
+            "100",
+            "",
+            Some("150"),
+        ),
+    ] {
+        let mut view: Element<'_, String> = text_input("", initial)
+            .digits_only()
+            .on_input_maybe(Some(|text| text))
+            .into();
+        let widget = view.as_widget_mut();
+        let mut tree = Tree::new(&*widget);
+        input_state(&mut tree).focus();
+        input_state(&mut tree).select_all();
+        let before = input_state(&mut tree).cursor();
+        let node = widget.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, viewport.size()),
+        );
+        let mut messages = Vec::new();
+        widget.update(
+            &mut tree,
+            &event,
+            Layout::new(&node),
+            mouse::Cursor::Available(node.bounds().center()),
+            &renderer,
+            &mut Clipboard(clipboard),
+            &mut Shell::new(&mut messages),
+            &viewport,
+        );
+        assert_eq!(
+            messages.iter().map(String::as_str).collect::<Vec<_>>(),
+            result.into_iter().collect::<Vec<_>>()
+        );
+        if result.is_none() {
+            assert_eq!(input_state(&mut tree).cursor(), before);
+        }
+    }
+}
+
+#[tokio::test]
 async fn shift_wheel_scrolls_overflow_under_the_pointer_without_moving_the_caret() {
     use iced::advanced::text::Renderer as _;
     use iced::time::{Duration, Instant};

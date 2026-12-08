@@ -39,6 +39,7 @@ pub struct TextInput<'a, Message> {
     on_submit: Option<Box<dyn Fn(keyboard::Modifiers) -> Message + 'a>>,
     font: Option<Font>,
     secure: bool,
+    digits_only: bool,
 }
 
 #[derive(Clone)]
@@ -58,6 +59,7 @@ pub fn text_input<'a, Message: Clone>(placeholder: &str, value: &str) -> TextInp
         on_submit: None,
         font: None,
         secure: false,
+        digits_only: false,
     }
 }
 
@@ -110,6 +112,11 @@ impl<'a, Message: Clone> TextInput<'a, Message> {
         if invalid {
             self.inner = self.inner.style(inputs::invalid_input);
         }
+        self
+    }
+
+    pub fn digits_only(mut self) -> Self {
+        self.digits_only = true;
         self
     }
 
@@ -309,8 +316,43 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
             }
         }
 
-        // Use Iced's editing path for both restoring a snapshot and pasting primary selection.
+        if self.digits_only {
+            if commit.is_none() && self.on_input.is_some() && state.is_focused() {
+                commit = match event {
+                    Event::Keyboard(keyboard::Event::KeyPressed {
+                        key,
+                        physical_key,
+                        modifiers,
+                        ..
+                    }) if modifiers.command()
+                        && !modifiers.alt()
+                        && key.to_latin(*physical_key) == Some('v') =>
+                    {
+                        Some(
+                            clipboard
+                                .read(clipboard::Kind::Standard)
+                                .unwrap_or_default(),
+                        )
+                    }
+                    Event::InputMethod(input_method::Event::Commit(value)) => Some(value.clone()),
+                    _ => None,
+                };
+            }
+            if let Some(value) = &mut commit {
+                value.retain(|character| character.is_ascii_digit());
+                if value.is_empty() && restored_cursor.is_none() {
+                    shell.capture_event();
+                    return;
+                }
+            }
+        }
+
+        // Use Iced's editing path for restoring snapshots and inserting pasted text.
         let commit = commit.map(|value| Event::InputMethod(input_method::Event::Commit(value)));
+        let filtered_key = self
+            .digits_only
+            .then(|| without_non_digit_key_text(event))
+            .flatten();
         let cursor_before = state.cursor();
         let mut messages = Vec::new();
         let mut input_shell = Shell::new(&mut messages);
@@ -332,7 +374,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
         }
         self.inner.update(
             inner,
-            commit.as_ref().unwrap_or(event),
+            commit.as_ref().or(filtered_key.as_ref()).unwrap_or(event),
             layout,
             cursor,
             renderer,
@@ -471,6 +513,24 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TextInput<'_, Message>
         self.inner
             .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
     }
+}
+
+fn without_non_digit_key_text(event: &Event) -> Option<Event> {
+    let Event::Keyboard(keyboard::Event::KeyPressed {
+        text: Some(text), ..
+    }) = event
+    else {
+        return None;
+    };
+    if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Drop the text but let Iced handle the key itself, including shortcuts.
+    let mut event = event.clone();
+    if let Event::Keyboard(keyboard::Event::KeyPressed { text, .. }) = &mut event {
+        *text = None;
+    }
+    Some(event)
 }
 
 impl<'a, Message: Clone + 'a> From<TextInput<'a, Message>> for Element<'a, Message> {

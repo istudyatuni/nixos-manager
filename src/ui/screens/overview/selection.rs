@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, num::NonZeroUsize};
 
 use fluent_bundle::FluentArgs;
 use iced::{
@@ -118,7 +118,11 @@ impl State {
     }
 
     pub fn clear_journal(&mut self) {
-        self.journal = journal::Output::default();
+        self.journal.clear();
+    }
+
+    pub fn set_journal_line_limit(&mut self, limit: NonZeroUsize) {
+        self.journal.set_line_limit(limit);
     }
 
     pub fn append_journal(&mut self, lines: impl IntoIterator<Item = LogLine>) {

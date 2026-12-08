@@ -2,6 +2,7 @@ use std::{
     borrow::Cow,
     env, fs,
     io::{self, Write},
+    num::NonZeroUsize,
     os::unix::fs::PermissionsExt,
     path::{self, Component, Path, PathBuf},
 };
@@ -15,6 +16,8 @@ use crate::i18n::LanguagePreference;
 pub const CONFIG_DIRECTORY: &str = ".config/nixos-manager";
 pub const DEFAULT_REPO_PATH: &str = "~/.config/nixos-manager/repo";
 pub const DEFAULT_UI_SCALE: u16 = 100;
+pub const MIN_LOG_LINE_LIMIT: NonZeroUsize = NonZeroUsize::new(100).unwrap();
+pub const DEFAULT_LOG_LINE_LIMIT: NonZeroUsize = NonZeroUsize::new(10_000).unwrap();
 pub const UI_SCALES: [u16; 6] = [75, 90, DEFAULT_UI_SCALE, 110, 125, 150];
 
 #[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
@@ -23,6 +26,8 @@ pub struct Config {
     pub language: LanguagePreference,
     #[serde(default = "default_ui_scale")]
     pub ui_scale: u16,
+    #[serde(default = "default_log_line_limit")]
+    pub log_line_limit: NonZeroUsize,
     pub repository: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub token: String,
@@ -37,6 +42,7 @@ impl Default for Config {
         Self {
             language: LanguagePreference::default(),
             ui_scale: DEFAULT_UI_SCALE,
+            log_line_limit: DEFAULT_LOG_LINE_LIMIT,
             repository: String::new(),
             token: String::new(),
             path: DEFAULT_REPO_PATH.into(),
@@ -132,6 +138,7 @@ impl Config {
         if !UI_SCALES.contains(&self.ui_scale) {
             self.ui_scale = DEFAULT_UI_SCALE;
         }
+        self.log_line_limit = self.log_line_limit.max(MIN_LOG_LINE_LIMIT);
 
         // Interface preferences can be saved before a repository is set up.
         if !repository_required && !self.requires_repository() {
@@ -161,6 +168,10 @@ impl Config {
 
 const fn default_ui_scale() -> u16 {
     DEFAULT_UI_SCALE
+}
+
+const fn default_log_line_limit() -> NonZeroUsize {
+    DEFAULT_LOG_LINE_LIMIT
 }
 
 fn relative_flake_directory(input: &Path) -> Result<PathBuf, SaveError> {
@@ -268,4 +279,19 @@ pub fn valid_branch(branch: &str) -> bool {
         && branch
             .split('/')
             .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_raises_an_old_log_limit_below_the_minimum() {
+        let mut config = Config {
+            log_line_limit: NonZeroUsize::new(99).unwrap(),
+            ..Config::default()
+        };
+        config.validate(Path::new("/home/test"), false).unwrap();
+        assert_eq!(config.log_line_limit.get(), 100);
+    }
 }

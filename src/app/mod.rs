@@ -430,6 +430,7 @@ impl App {
                 match result {
                     Ok(Some(config)) => {
                         self.i18n.set_language(config.language);
+                        self.overview.set_journal_line_limit(config.log_line_limit);
                         self.config = Some(config);
                     }
                     Ok(None) => {}

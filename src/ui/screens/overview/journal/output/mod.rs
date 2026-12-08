@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::{cell::RefCell, num::NonZeroUsize};
 
 use iced::{
     Element, Event, Fill, Length, Rectangle, Renderer, Shrink, Size, Theme,
@@ -10,7 +10,7 @@ use iced::{
 };
 
 use super::{Message, SearchAction};
-use crate::{command_runner::LogLine, ui::style::spacing};
+use crate::{command_runner::LogLine, config::DEFAULT_LOG_LINE_LIMIT, ui::style::spacing};
 
 mod log;
 mod scroll;
@@ -18,10 +18,20 @@ mod search;
 
 use log::Log;
 
-#[derive(Default)]
 pub struct Output {
     log: RefCell<Log>,
     scroll: scroll::Position,
+    line_limit: NonZeroUsize,
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self {
+            log: RefCell::default(),
+            scroll: scroll::Position::default(),
+            line_limit: DEFAULT_LOG_LINE_LIMIT,
+        }
+    }
 }
 
 impl Output {
@@ -61,7 +71,19 @@ impl Output {
     }
 
     pub fn append(&mut self, lines: impl IntoIterator<Item = LogLine>) {
-        self.log.get_mut().append(lines);
+        self.log.get_mut().append(lines, self.line_limit);
+    }
+
+    pub fn set_line_limit(&mut self, limit: NonZeroUsize) {
+        self.line_limit = limit;
+        self.log.get_mut().retain_last(limit);
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self {
+            line_limit: self.line_limit,
+            ..Self::default()
+        };
     }
 
     pub fn view(&self) -> Element<'_, Message> {

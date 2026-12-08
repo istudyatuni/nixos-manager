@@ -6,11 +6,12 @@ use iced::{
 
 use crate::{
     app::{App, Message},
+    command_runner::LogLine,
     config::Config,
     i18n::LanguagePreference,
     ui::{
         icon,
-        screens::{Screen, cache_settings, settings},
+        screens::{Screen, cache_settings, overview, settings},
     },
 };
 
@@ -18,6 +19,77 @@ use super::support::{Labels, boot_with_cache, headless, layout};
 
 mod access;
 mod branches;
+
+#[tokio::test]
+async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it() {
+    let mut app = boot_with_cache(Ok(None));
+    let config: Config = serde_json::from_value(serde_json::json!({
+        "repository": "",
+        "path": "/tmp/repository",
+        "branch": ""
+    }))
+    .unwrap();
+    assert_eq!(config.log_line_limit.get(), 10_000);
+    let load = |config| Message::Loaded(Ok(Some(config)), Ok(None), false, Default::default());
+    let lines: Vec<_> = (1..=101).map(|number| number.to_string()).collect();
+    let full_log = lines.join("\n");
+    let trimmed_log = lines[1..].join("\n");
+    let append = || {
+        Message::CommandLogs(
+            lines
+                .iter()
+                .map(|line| LogLine {
+                    text: line.clone(),
+                    is_command: false,
+                    failure: None,
+                })
+                .collect(),
+        )
+    };
+    let _ = app.update(load(config.clone()));
+    let _ = app.update(append());
+    let _ = app.update(Message::OpenSettings);
+    let renderer = headless().await;
+    let labels = layout(&mut app.view(), &renderer, Size::new(800.0, 1000.0)).2;
+    assert!(labels.bounds("Interface").y < labels.bounds("Logs").y);
+    assert!(labels.bounds("Log line limit").y < labels.bounds("Repository").y);
+
+    let _ = app.update(Message::Settings(settings::Message::LogLineLimitChanged(
+        "100".into(),
+    )));
+    assert_eq!(
+        app.overview.journal_text().as_deref(),
+        Some(full_log.as_str())
+    );
+    let _ = app.update(Message::Settings(settings::Message::Cancel));
+    assert_eq!(app.config.as_ref().unwrap().log_line_limit.get(), 10_000);
+
+    let config = Config {
+        log_line_limit: 100_usize.try_into().unwrap(),
+        ..config
+    };
+    let _ = app.update(Message::Saved(Ok(config.clone())));
+    assert_eq!(
+        app.overview.journal_text().as_deref(),
+        Some(trimmed_log.as_str())
+    );
+    let _ = app.update(Message::Overview(overview::Message::ClearJournal));
+    let _ = app.update(append());
+    assert_eq!(
+        app.overview.journal_text().as_deref(),
+        Some(trimmed_log.as_str())
+    );
+
+    let mut reopened = boot_with_cache(Ok(None));
+    let saved = serde_json::to_value(config).unwrap();
+    assert_eq!(saved["log_line_limit"], 100);
+    let _ = reopened.update(load(serde_json::from_value(saved).unwrap()));
+    let _ = reopened.update(append());
+    assert_eq!(
+        reopened.overview.journal_text().as_deref(),
+        Some(trimmed_log.as_str())
+    );
+}
 
 #[tokio::test]
 async fn settings_show_an_invalid_repository_url_under_the_field_on_blur() {
@@ -67,7 +139,7 @@ async fn settings_show_an_invalid_repository_url_under_the_field_on_blur() {
                 &mut tree,
                 &press,
                 root,
-                mouse::Cursor::Available(labels.inputs[0].center()),
+                mouse::Cursor::Available(labels.input_below("GitHub repository URL").center()),
                 &renderer,
                 &mut clipboard::Null,
                 &mut Shell::new(&mut messages),
@@ -87,7 +159,10 @@ async fn settings_show_an_invalid_repository_url_under_the_field_on_blur() {
                     mouse::Cursor::Unavailable,
                 )
             } else {
-                (press, mouse::Cursor::Available(labels.inputs[1].center()))
+                (
+                    press,
+                    mouse::Cursor::Available(labels.input_below("GitHub access token").center()),
+                )
             };
             widget.update(
                 &mut tree,
@@ -116,7 +191,7 @@ async fn settings_show_an_invalid_repository_url_under_the_field_on_blur() {
         }
         let labels = layout(&mut app.view(), &renderer, size).2;
         let hint_bounds = labels.bounds(hint);
-        let input = labels.inputs[0];
+        let input = labels.input_below("GitHub repository URL");
         assert!(input.y + input.height <= hint_bounds.y);
         assert!(hint_bounds.y < labels.bounds("GitHub access token").y);
 

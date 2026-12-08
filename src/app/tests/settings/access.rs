@@ -30,16 +30,16 @@ fn open_repository_settings() -> App {
     app
 }
 
-fn click_inputs(app: &App, renderer: &Renderer, size: Size, indices: &[usize]) -> Vec<Message> {
+fn click_inputs(app: &App, renderer: &Renderer, size: Size, fields: &[&str]) -> Vec<Message> {
     let mut view = app.view();
     let (mut tree, node, labels) = layout(&mut view, renderer, size);
     let mut messages = Vec::new();
-    for &index in indices {
+    for field in fields {
         view.as_widget_mut().update(
             &mut tree,
             &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
             Layout::new(&node),
-            mouse::Cursor::Available(labels.inputs[index].center()),
+            mouse::Cursor::Available(labels.input_below(field).center()),
             renderer,
             &mut clipboard::Null,
             &mut Shell::new(&mut messages),
@@ -57,7 +57,9 @@ async fn access_denial_waits_for_token_blur_and_is_replaced_when_the_token_chang
     let anonymous_hint = "The repository is inaccessible. Check the URL or enter a token";
     let rejected_hint = "GitHub rejected the token. Check it or enter a new one";
 
-    for message in click_inputs(&app, &renderer, size, &[0, 1]) {
+    let repository = "GitHub repository URL";
+    let token = "GitHub access token";
+    for message in click_inputs(&app, &renderer, size, &[repository, token]) {
         let _ = app.update(message);
     }
     let anonymous_lookup = app.settings_lookup_generation;
@@ -72,7 +74,7 @@ async fn access_denial_waits_for_token_blur_and_is_replaced_when_the_token_chang
             .contains(anonymous_hint)
     );
 
-    for message in click_inputs(&app, &renderer, size, &[1, 2]) {
+    for message in click_inputs(&app, &renderer, size, &[token, "Local path"]) {
         let _ = app.update(message);
     }
     assert_eq!(app.settings_lookup_generation, anonymous_lookup);
@@ -103,7 +105,7 @@ async fn access_denial_waits_for_token_blur_and_is_replaced_when_the_token_chang
     ));
     let labels = layout(&mut app.view(), &renderer, size).2;
     assert!(!labels.contains(anonymous_hint));
-    let token = labels.inputs[1];
+    let token = labels.input_below(token);
     assert!(labels.bounds(rejected_hint).y >= token.y + token.height);
     assert!(labels.bounds(rejected_hint).y < labels.bounds("Local path").y);
 }

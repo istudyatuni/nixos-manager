@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, ops::Range};
+use std::{collections::VecDeque, num::NonZeroUsize, ops::Range};
 
 use iced::{
     Font, Pixels, Point, Rectangle, Renderer, Size,
@@ -18,7 +18,6 @@ use crate::{
 
 use super::search::Search;
 
-const LOG_CAPACITY: usize = 10_000;
 const FONT_SIZE: Pixels = Pixels(13.0);
 const LINE_HEIGHT: Pixels = Pixels(FONT_SIZE.0 * 1.3);
 const FAILURE_MARKER_WIDTH: f32 = 3.0;
@@ -66,7 +65,7 @@ impl Log {
         })
     }
 
-    pub(super) fn append(&mut self, lines: impl IntoIterator<Item = LogLine>) {
+    pub(super) fn append(&mut self, lines: impl IntoIterator<Item = LogLine>, limit: NonZeroUsize) {
         let old_len = self.lines.len();
         self.lines.extend(lines.into_iter().map(|line| Line {
             text: line.text,
@@ -76,20 +75,27 @@ impl Log {
             paragraph: None,
             top: 0.0,
         }));
-        let excess = self.lines.len().saturating_sub(LOG_CAPACITY);
-        self.lines.drain(..excess);
-        self.first += excess;
+        let excess = self.retain_last(limit);
         if let Some(search) = &mut self.search {
-            search.discard_before(self.first);
             let start = old_len.saturating_sub(excess);
             for (index, line) in self.lines.range(start..).enumerate() {
                 search.scan(self.first + start + index, &line.text);
             }
         }
-        self.laid_out = self.laid_out.saturating_sub(excess);
-        if excess > 0 {
-            self.invalidate_drawn();
+    }
+
+    pub(super) fn retain_last(&mut self, limit: NonZeroUsize) -> usize {
+        let excess = self.lines.len().saturating_sub(limit.get());
+        if excess == 0 {
+            return 0;
         }
+        self.lines.drain(..excess);
+        self.first += excess;
+        if let Some(search) = &mut self.search {
+            search.discard_before(self.first);
+        }
+        self.laid_out = self.laid_out.saturating_sub(excess);
+        self.invalidate_drawn();
         if let Some((anchor, end)) = &mut self.selection {
             let first = Position {
                 line: self.first,
@@ -98,6 +104,7 @@ impl Log {
             *anchor = (*anchor).max(first);
             *end = (*end).max(first);
         }
+        excess
     }
 
     pub(super) fn layout(&mut self, width: f32) -> f32 {
@@ -422,6 +429,7 @@ fn log_text<T>(content: T, bounds: Size) -> text::Text<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DEFAULT_LOG_LINE_LIMIT;
 
     fn line(text: &str) -> LogLine {
         LogLine {
@@ -448,7 +456,10 @@ mod tests {
             .await;
 
         let mut log = Log::default();
-        log.append(std::iter::from_fn(|| journal.try_recv().ok()));
+        log.append(
+            std::iter::from_fn(|| journal.try_recv().ok()),
+            DEFAULT_LOG_LINE_LIMIT,
+        );
         let width = 120;
         let height = log.layout(width as f32 - spacing::MD * 2.0);
         let size = Size::new(width, (height + spacing::MD * 2.0).ceil() as u32);
@@ -494,7 +505,7 @@ mod tests {
                 .await
                 .expect("software renderer");
         let mut log = Log::default();
-        log.append([line("hit HIT"), line("hit")]);
+        log.append([line("hit HIT"), line("hit")], DEFAULT_LOG_LINE_LIMIT);
         log.set_query("hit".into());
         let size = Size::new(100, 40);
         let viewport = Rectangle::with_size(Size::new(size.width as f32, size.height as f32));
@@ -526,7 +537,7 @@ mod tests {
     #[test]
     fn search_tracks_literal_matches_as_the_journal_grows_and_trims() {
         let mut log = Log::default();
-        log.append([line("Ж.ж. ж!")]);
+        log.append([line("Ж.ж. ж!")], DEFAULT_LOG_LINE_LIMIT);
         log.set_query("ж.".into());
         let search = log.search.as_mut().unwrap();
         assert_eq!(search.count(), (1, 2));
@@ -535,17 +546,20 @@ mod tests {
         search.advance(true);
         assert_eq!(search.count(), (1, 2));
 
-        log.append([line("Ж.")]);
+        log.append([line("Ж.")], DEFAULT_LOG_LINE_LIMIT);
         let search = log.search.as_mut().unwrap();
         search.advance(false);
         assert_eq!(search.count(), (3, 3));
-        log.append((0..LOG_CAPACITY - 1).map(|_| line("")));
+        log.append(
+            (0..DEFAULT_LOG_LINE_LIMIT.get() - 1).map(|_| line("")),
+            DEFAULT_LOG_LINE_LIMIT,
+        );
         let search = log.search.as_ref().unwrap();
         assert_eq!(search.count(), (1, 1));
         assert_eq!(search.selected().unwrap().line, 1);
-        log.append([line("no match")]);
+        log.append([line("no match")], DEFAULT_LOG_LINE_LIMIT);
         assert_eq!(log.search.as_ref().unwrap().count(), (0, 0));
-        log.append([line("ж.")]);
+        log.append([line("ж.")], DEFAULT_LOG_LINE_LIMIT);
         assert_eq!(log.search.as_ref().unwrap().count(), (1, 1));
         log.set_query(String::new());
         assert_eq!(log.search.as_ref().unwrap().count(), (0, 0));

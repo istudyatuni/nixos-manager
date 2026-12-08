@@ -80,6 +80,15 @@ impl Labels {
     pub(super) fn contains(&self, fragment: &str) -> bool {
         self.text.iter().any(|(label, _)| label.contains(fragment))
     }
+
+    pub(super) fn input_below(&self, label: &str) -> Rectangle {
+        let label_bounds = self.bounds(label);
+        self.inputs
+            .iter()
+            .find(|input| input.y >= label_bounds.y + label_bounds.height)
+            .copied()
+            .unwrap_or_else(|| panic!("Missing input below {label:?}"))
+    }
 }
 
 pub(super) fn layout(
