@@ -192,7 +192,7 @@ fn menu_panel<'a>(i18n: &I18n, load: &Load<Vec<Session>>) -> Element<'a, Message
                 }
                 menu::item(label, Some(Message::SelectJournalHistory(index)))
             }));
-            return container(scrollable(items).height(iced::Shrink))
+            return container(scrollable(items).spacing(spacing::SM).height(iced::Shrink))
                 .width(230)
                 .max_height(230)
                 .padding(spacing::SM)
