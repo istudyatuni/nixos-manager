@@ -354,7 +354,18 @@ async fn rebuild<F: Future<Output = ()> + Send>(
         Some(mode) => Some(apply::authorize(runner, mode, interrupt, emit).await?),
         None => None,
     };
-    let result = match build(runner, session, selector, source, interrupt, emit).await {
+    let build_result = runner
+        .track_action(
+            Action::Build,
+            |runner| {
+                let session = &mut *session;
+                let interrupt = &mut *interrupt;
+                async move { build(&runner, session, selector, source, interrupt, emit).await }
+            },
+            action_failed,
+        )
+        .await;
+    let result = match build_result {
         Ok(build) => match mode {
             Some(mode) => {
                 apply_ready(
@@ -414,7 +425,6 @@ async fn build<F: Future<Output = ()> + Send>(
     if inhibitor.is_some() {
         emit(Event::SleepInhibited(true)).await;
     }
-    runner.record_actions(&[Action::Build]).await;
     let status = async {
         let process = runner.start_interruptible(command, interrupt).await?;
         runner
@@ -517,6 +527,10 @@ fn check_status(status: std::process::ExitStatus) -> Result<(), Error> {
         Some(code) => Err(Error::Exited(code)),
         None => Err(Error::Interrupted),
     }
+}
+
+fn action_failed<T>(result: &Result<T, Error>) -> bool {
+    matches!(result, Err(error) if !matches!(error, Error::Cancelled | Error::Interrupted))
 }
 
 impl From<RunError> for Error {

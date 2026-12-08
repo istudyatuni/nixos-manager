@@ -18,7 +18,7 @@ use tokio::{
     sync::mpsc,
 };
 
-use crate::session_log::{Action, LogSender};
+use crate::session_log::{Action, ActionId, CommandLog, LogSender};
 
 const INTERRUPT_CHAR: u8 = 3;
 pub const COMMAND_PROMPT: &str = "$ ";
@@ -84,10 +84,40 @@ impl CommandRunner {
         self
     }
 
-    pub async fn record_actions(&self, actions: &'static [Action]) {
+    pub async fn start_action(&self, action: Action) -> Option<ActionId> {
+        self.session_log.as_ref()?.start_action(action).await
+    }
+
+    pub async fn fail_actions<const N: usize>(
+        &self,
+        ids: [Option<ActionId>; N],
+        command: Option<CommandLog>,
+    ) {
         if let Some(log) = &self.session_log {
-            log.actions(actions).await;
+            log.fail_actions(ids.into_iter().flatten().collect(), command)
+                .await;
         }
+    }
+
+    pub async fn track_action<T, F: Future<Output = T>>(
+        &self,
+        action: Action,
+        operation: impl FnOnce(Self) -> F,
+        failed: impl FnOnce(&T) -> bool,
+    ) -> T {
+        let id = self.start_action(action).await;
+        let failed_command = id.map(|_| Arc::new(Mutex::new(None)));
+        let runner = Self {
+            failed_command: failed_command.clone(),
+            command_log: None,
+            ..self.clone()
+        };
+        let result = operation(runner).await;
+        if failed(&result) {
+            let command = failed_command.and_then(|failure| failure.lock().unwrap().take());
+            self.fail_actions([id], command).await;
+        }
+        result
     }
 
     pub fn with_secret(mut self, secret: String) -> Self {

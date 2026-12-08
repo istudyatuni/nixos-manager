@@ -41,8 +41,15 @@ impl App {
                 let runner = self.commands.clone();
                 Task::perform(
                     async move {
-                        runner.record_actions(&[Action::UpdateCache]).await;
-                        attic::connect(home.as_deref(), runner, connection).await
+                        runner
+                            .track_action(
+                                Action::UpdateCache,
+                                |runner| async move {
+                                    attic::connect(home.as_deref(), runner, connection).await
+                                },
+                                Result::is_err,
+                            )
+                            .await
                     },
                     Message::CacheConnected,
                 )
@@ -52,10 +59,14 @@ impl App {
                 let runner = self.commands.clone();
                 Task::perform(
                     async move {
-                        runner.record_actions(&[Action::UpdateCache]).await;
-                        tokio::task::spawn_blocking(move || attic::forget(home.as_deref()))
+                        let forget = async move {
+                            tokio::task::spawn_blocking(move || attic::forget(home.as_deref()))
+                                .await
+                                .is_ok_and(|result| result.is_ok())
+                        };
+                        runner
+                            .track_action(Action::UpdateCache, |_| forget, |succeeded| !succeeded)
                             .await
-                            .is_ok_and(|result| result.is_ok())
                     },
                     Message::CacheForgotten,
                 )

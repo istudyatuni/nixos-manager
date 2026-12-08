@@ -103,14 +103,20 @@ impl Operation {
         interrupt: mpsc::Receiver<()>,
         interrupt_failed: impl FnMut() -> F + Send,
     ) -> Outcome {
+        let action = match self {
+            Self::Estimate => Action::Estimate,
+            Self::Clean => Action::Clean,
+            Self::Optimise => Action::Optimise,
+        };
         runner
-            .record_actions(match self {
-                Self::Estimate => &[Action::Estimate],
-                Self::Clean => &[Action::Clean],
-                Self::Optimise => &[Action::Optimise],
-            })
-            .await;
-        self.run_command(runner, self.command(), interrupt, interrupt_failed)
+            .track_action(
+                action,
+                |runner| async move {
+                    self.run_command(&runner, self.command(), interrupt, interrupt_failed)
+                        .await
+                },
+                |outcome| matches!(outcome, Outcome::Failed),
+            )
             .await
     }
 

@@ -25,26 +25,30 @@ pub async fn download(
     runner: &CommandRunner,
     config: &Config,
 ) -> Result<(WorkingCopy, DownloadChange), Error> {
-    runner.record_actions(&[Action::Download]).await;
-    let tracking_ref = tracking_ref(&config.branch);
+    let download = |runner: CommandRunner| async move {
+        let tracking_ref = tracking_ref(&config.branch);
 
-    let (head, change) = match fs::symlink_metadata(&config.path).await {
-        Ok(_) => synchronize(runner, config, &tracking_ref).await?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (
-            clone(runner, config, &tracking_ref).await?,
-            DownloadChange::Updated,
-        ),
-        Err(_) => return Err(Error::Path),
+        let (head, change) = match fs::symlink_metadata(&config.path).await {
+            Ok(_) => synchronize(&runner, config, &tracking_ref).await?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (
+                clone(&runner, config, &tracking_ref).await?,
+                DownloadChange::Updated,
+            ),
+            Err(_) => return Err(Error::Path),
+        };
+        let commit = commit_id(&head);
+        let working_copy = WorkingCopy {
+            branch: Some(config.branch.clone()),
+            commit: Some(commit.clone()),
+            selected_commit: Some(commit),
+            has_local_changes: false,
+            matches_revision: true,
+        };
+        Ok((working_copy, change))
     };
-    let commit = commit_id(&head);
-    let working_copy = WorkingCopy {
-        branch: Some(config.branch.clone()),
-        commit: Some(commit.clone()),
-        selected_commit: Some(commit),
-        has_local_changes: false,
-        matches_revision: true,
-    };
-    Ok((working_copy, change))
+    runner
+        .track_action(Action::Download, download, Result::is_err)
+        .await
 }
 
 async fn clone(

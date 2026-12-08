@@ -11,7 +11,7 @@ use nixos_manager_apply_protocol::{
 };
 use tokio::{process::Command, sync::mpsc};
 
-use super::{Error, Event, PKEXEC, Step, check_status, executable};
+use super::{Error, Event, PKEXEC, Step, action_failed, check_status, executable};
 use crate::{
     command_runner::{CommandRunner, OutputError, RunningCommand},
     session_log::Action,
@@ -117,10 +117,14 @@ pub(super) async fn apply<F: Future<Output = ()> + Send>(
     on_registered: impl FnOnce() -> Result<(), Error> + Send,
 ) -> Result<(), Error> {
     let mode = operation.mode();
+    let mut boot = None;
+    let mut activation = None;
+    let mut command_log = None;
     let transfer = async {
         let mut input = path.as_os_str().as_bytes().to_vec();
         input.push(b'\n');
         if mode.registers_generation() {
+            boot = runner.start_action(Action::Boot).await;
             emit(Event::Started(Step::Register)).await;
             let mut register = Command::new(NIX_ENV);
             register
@@ -140,16 +144,18 @@ pub(super) async fn apply<F: Future<Output = ()> + Send>(
             input.clear();
         }
 
-        let (step, actions): (_, &[_]) = match operation {
-            Operation::Apply(Mode::Boot) => (Step::Boot, &[Action::Boot]),
-            Operation::Apply(Mode::Activate) => (Step::Activate, &[Action::Activate]),
+        let (step, action) = match operation {
+            Operation::Apply(Mode::Boot) => (Step::Boot, None),
+            Operation::Apply(Mode::Activate) => (Step::Activate, Some(Action::Activate)),
             Operation::Apply(Mode::BootAndActivate) => {
-                (Step::BootAndActivate, &[Action::Boot, Action::Activate])
+                (Step::BootAndActivate, Some(Action::Activate))
             }
-            Operation::Rollback => (Step::Activate, &[Action::Rollback]),
+            Operation::Rollback => (Step::Activate, Some(Action::Rollback)),
         };
         emit(Event::Started(step)).await;
-        runner.record_actions(actions).await;
+        if let Some(action) = action {
+            activation = runner.start_action(action).await;
+        }
         let mut activate = Command::new(path.join(SWITCH));
         activate.arg(mode.argument());
         runner.log_command(&activate).await;
@@ -163,9 +169,14 @@ pub(super) async fn apply<F: Future<Output = ()> + Send>(
     let status = runner
         .finish(helper, interrupt, || emit(Event::InterruptFailed))
         .await;
-    let sent = transfer?;
-    check_status(status?)?;
-    if sent { Ok(()) } else { Err(Error::WaitFailed) }
+    let result = transfer.and_then(|sent| {
+        check_status(status?)?;
+        if sent { Ok(()) } else { Err(Error::WaitFailed) }
+    });
+    if action_failed(&result) {
+        runner.fail_actions([boot, activation], command_log).await;
+    }
+    result
 }
 
 async fn send(

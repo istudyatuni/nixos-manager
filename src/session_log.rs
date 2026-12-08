@@ -7,12 +7,12 @@ use std::{
 
 use chrono::Local;
 use serde::Serialize;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::config::{prepare_json, state_directory};
 
 #[derive(Clone, Copy, Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum Action {
     Download,
     Build,
@@ -27,8 +27,38 @@ pub enum Action {
 
 enum Entry {
     Line(String),
-    Actions(&'static [Action]),
+    Action(Action, oneshot::Sender<ActionId>),
+    FailedActions(Vec<ActionId>, Option<CommandLog>),
     Finish,
+}
+
+#[derive(Clone, Copy)]
+pub struct ActionId(usize);
+
+#[derive(Clone, Default)]
+pub struct CommandLog(Arc<Mutex<Vec<LineRange>>>);
+
+#[derive(Clone, Copy, Serialize)]
+struct LineRange {
+    start: usize,
+    end: usize,
+}
+
+impl CommandLog {
+    fn append(&self, start: usize, end: usize) {
+        let mut ranges = self.0.lock().unwrap();
+        if let Some(last) = ranges.last_mut()
+            && last.end + 1 == start
+        {
+            last.end = end;
+        } else {
+            ranges.push(LineRange { start, end });
+        }
+    }
+
+    fn ranges(&self) -> Vec<LineRange> {
+        self.0.lock().unwrap().clone()
+    }
 }
 
 #[derive(Clone)]
@@ -39,8 +69,16 @@ impl LogSender {
         let _ = self.0.send(Entry::Line(line)).await;
     }
 
-    pub async fn actions(&self, actions: &'static [Action]) {
-        let _ = self.0.send(Entry::Actions(actions)).await;
+    pub async fn start_action(&self, action: Action) -> Option<ActionId> {
+        let (started, id) = oneshot::channel();
+        self.0.send(Entry::Action(action, started)).await.ok()?;
+        id.await.ok()
+    }
+
+    pub async fn fail_actions(&self, ids: Vec<ActionId>, command: Option<CommandLog>) {
+        if !ids.is_empty() {
+            let _ = self.0.send(Entry::FailedActions(ids, command)).await;
+        }
     }
 }
 
@@ -82,7 +120,16 @@ impl SessionLog {
 
 #[derive(Default, Serialize)]
 struct History {
-    actions_history: Vec<Action>,
+    actions_history: Vec<ActionRecord>,
+}
+
+#[derive(Serialize)]
+struct ActionRecord {
+    action: Action,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    failed: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    log_lines: Vec<LineRange>,
 }
 
 struct Files {
@@ -120,11 +167,24 @@ impl Files {
         while let Some(entry) = receiver.blocking_recv() {
             match entry {
                 Entry::Line(line) => writeln!(self.log, "{line}")?,
-                Entry::Actions(actions) => {
-                    self.log.flush()?;
-                    self.history.actions_history.extend_from_slice(actions);
-                    let directory = self.history_path.parent().expect("session log directory");
-                    prepare_json(directory, &self.history)?.persist(&self.history_path)?;
+                Entry::Action(action, started) => {
+                    let id = ActionId(self.history.actions_history.len());
+                    self.history.actions_history.push(ActionRecord {
+                        action,
+                        failed: false,
+                        log_lines: Vec::new(),
+                    });
+                    let _ = started.send(id);
+                    self.write_history()?;
+                }
+                Entry::FailedActions(ids, command) => {
+                    let ranges = command.map_or_else(Vec::new, |command| command.ranges());
+                    for id in ids {
+                        let record = &mut self.history.actions_history[id.0];
+                        record.failed = true;
+                        record.log_lines.clone_from(&ranges);
+                    }
+                    self.write_history()?;
                 }
                 Entry::Finish => break,
             }
@@ -133,6 +193,13 @@ impl Files {
             }
         }
         self.log.flush()
+    }
+
+    fn write_history(&mut self) -> io::Result<()> {
+        self.log.flush()?;
+        let directory = self.history_path.parent().expect("session log directory");
+        prepare_json(directory, &self.history)?.persist(&self.history_path)?;
+        Ok(())
     }
 }
 
@@ -157,7 +224,8 @@ mod tests {
             .enable_all()
             .build()?
             .block_on(async {
-                runner.record_actions(&[Action::Build]).await;
+                let first_build = runner.start_action(Action::Build).await;
+                let first_command = runner.trace_command();
                 let mut command = Command::new("printf");
                 command.args(["%s\n", "test-secret"]);
                 runner.log_command(&command).await;
@@ -166,12 +234,25 @@ mod tests {
                 assert_eq!(journal.recv().await.unwrap().text, "***");
 
                 runner.next_generation();
-                runner
-                    .record_actions(&[Action::Boot, Action::Activate])
+                runner.log_output_line(b"interleaved\nother line").await;
+                first_command
+                    .log_output_line(b"failed output\nmore failed output")
                     .await;
+                let boot = runner.start_action(Action::Boot).await;
+                let activate = runner.start_action(Action::Activate).await;
+                runner.fail_actions([boot, activate], None).await;
                 drop(journal);
-                runner.record_actions(&[Action::Rollback]).await;
-                runner.record_actions(&[Action::Build]).await;
+                let _ = runner
+                    .track_action(
+                        Action::Rollback,
+                        |_| async { Err::<(), _>(()) },
+                        Result::is_err,
+                    )
+                    .await;
+                runner.start_action(Action::Build).await;
+                runner
+                    .fail_actions([first_build], first_command.command_log())
+                    .await;
                 runner.log_output_line(b"another build").await;
             });
         first.finish();
@@ -194,10 +275,13 @@ mod tests {
                         history,
                         json!({
                             "actions_history": [
-                                { "action": "build" },
-                                { "action": "boot" },
-                                { "action": "activate" },
-                                { "action": "rollback" },
+                                {
+                                    "action": "build", "failed": true,
+                                    "log_lines": [{ "start": 1, "end": 2 }, { "start": 5, "end": 6 }]
+                                },
+                                { "action": "boot", "failed": true },
+                                { "action": "activate", "failed": true },
+                                { "action": "rollback", "failed": true },
                                 { "action": "build" }
                             ]
                         }),
