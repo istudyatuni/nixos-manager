@@ -18,6 +18,8 @@ use tokio::{
     sync::mpsc,
 };
 
+use crate::session_log::{Action, LogSender};
+
 const INTERRUPT_CHAR: u8 = 3;
 pub const COMMAND_PROMPT: &str = "$ ";
 
@@ -31,6 +33,7 @@ pub struct LogLine {
 #[derive(Clone)]
 pub struct CommandRunner {
     journal: mpsc::Sender<LogLine>,
+    session_log: Option<LogSender>,
     generation: u64,
     secret: String,
     output_redactor: Option<fn(&mut String)>,
@@ -69,9 +72,21 @@ impl CommandRunner {
     pub fn new(journal: mpsc::Sender<LogLine>) -> Self {
         Self {
             journal,
+            session_log: None,
             generation: 0,
             secret: String::new(),
             output_redactor: None,
+        }
+    }
+
+    pub fn with_session_log(mut self, log: Option<LogSender>) -> Self {
+        self.session_log = log;
+        self
+    }
+
+    pub async fn record_actions(&self, actions: &'static [Action]) {
+        if let Some(log) = &self.session_log {
+            log.actions(actions).await;
         }
     }
 
@@ -106,6 +121,9 @@ impl CommandRunner {
     }
 
     async fn send_log(&self, text: String, is_command: bool) {
+        if let Some(log) = &self.session_log {
+            log.line(text.clone()).await;
+        }
         let _ = self
             .journal
             .send(LogLine {

@@ -106,7 +106,7 @@ pub(super) async fn headless() -> Renderer {
 }
 
 pub(super) fn boot_with_cache(cache: Result<Option<attic::Metadata>, attic::LoadError>) -> App {
-    let (mut app, _) = App::boot();
+    let (mut app, _) = App::boot(None);
     let _ = app.update(Message::Loaded(
         Ok(None),
         cache,

@@ -15,7 +15,7 @@ use nixos_manager_apply_protocol::{
 use serde::{Deserialize, Serialize};
 
 use super::state;
-use crate::config::{prepare_json, read_json};
+use crate::config::{prepare_json, read_json, state_directory};
 
 const VERSION: u32 = 1;
 const HISTORY_FILE: &str = "history.json";
@@ -226,7 +226,7 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) fn open() -> io::Result<Self> {
-        Self::open_in(&state::directory()?, Path::new(AUTO_ROOTS))
+        Self::open_in(&state_directory()?, Path::new(AUTO_ROOTS))
     }
 
     fn open_in(directory: &Path, auto_roots: &Path) -> io::Result<Self> {

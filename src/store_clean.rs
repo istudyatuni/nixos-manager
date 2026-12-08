@@ -4,7 +4,10 @@ mod estimate;
 
 use tokio::{process::Command, sync::mpsc};
 
-use crate::command_runner::{CommandRunner, RunError};
+use crate::{
+    command_runner::{CommandRunner, RunError},
+    session_log::Action,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub struct DiskUsage {
@@ -100,6 +103,13 @@ impl Operation {
         interrupt: mpsc::Receiver<()>,
         interrupt_failed: impl FnMut() -> F + Send,
     ) -> Outcome {
+        runner
+            .record_actions(match self {
+                Self::Estimate => &[Action::Estimate],
+                Self::Clean => &[Action::Clean],
+                Self::Optimise => &[Action::Optimise],
+            })
+            .await;
         self.run_command(runner, self.command(), interrupt, interrupt_failed)
             .await
     }

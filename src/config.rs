@@ -67,6 +67,15 @@ pub enum RepositoryUrlError {
 #[derive(Debug, Clone)]
 pub struct LoadError;
 
+pub fn state_directory() -> io::Result<PathBuf> {
+    let path = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| env::home_dir().map(|home| home.join(".local/state")))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no state directory"))?;
+    Ok(path.join(env!("CARGO_PKG_NAME")))
+}
+
 pub fn load() -> Result<Option<Config>, LoadError> {
     let home = env::home_dir().ok_or(LoadError)?;
     let file = home.join(CONFIG_DIRECTORY).join("config.json");

@@ -1,23 +1,13 @@
 use std::{
-    env,
     fs::{self, File, OpenOptions},
     io,
     os::unix::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use rustix::fs::{FlockOperation, flock};
 
 use super::Error;
-
-pub(super) fn directory() -> io::Result<PathBuf> {
-    let path = env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| env::home_dir().map(|home| home.join(".local/state")))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no state directory"))?;
-    Ok(path.join("nixos-manager"))
-}
 
 pub(super) struct Lock(File);
 

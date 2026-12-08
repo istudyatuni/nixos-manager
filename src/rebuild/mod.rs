@@ -15,8 +15,9 @@ use url::Url;
 
 use crate::{
     command_runner::{CommandRunner, RunError, RunningCommand},
-    config::Config,
+    config::{Config, state_directory},
     git::{self, WorkingCopy},
+    session_log::Action,
 };
 
 const PKEXEC: &str = "/run/wrappers/bin/pkexec";
@@ -223,7 +224,7 @@ pub async fn run<F: Future<Output = ()> + Send>(
     mut interrupt: mpsc::Receiver<()>,
     emit: impl Fn(Event) -> F + Sync + Send,
 ) -> Result<(), Error> {
-    let directory = state::directory().map_err(|_| Error::RebuildLock)?;
+    let directory = state_directory().map_err(|_| Error::RebuildLock)?;
     let _rebuild_lock = tokio::task::spawn_blocking(move || state::Lock::for_rebuild(&directory))
         .await
         .map_err(|_| Error::RebuildLock)??;
@@ -272,11 +273,15 @@ pub async fn run<F: Future<Output = ()> + Send>(
             {
                 return Err(Error::TargetUnavailable);
             }
+            let operation = match &target {
+                ReadyTarget::Selected(_) => apply::Operation::Apply(Mode::Activate),
+                ReadyTarget::Quick(_) => apply::Operation::Rollback,
+            };
             apply_ready(
                 runner,
                 &mut session,
                 &mut None,
-                Mode::Activate,
+                operation,
                 path,
                 &mut interrupt,
                 &emit,
@@ -327,7 +332,7 @@ async fn rebuild<F: Future<Output = ()> + Send>(
                     runner,
                     session,
                     &mut None,
-                    mode,
+                    apply::Operation::Apply(mode),
                     &build.store_path,
                     interrupt,
                     emit,
@@ -356,7 +361,7 @@ async fn rebuild<F: Future<Output = ()> + Send>(
                     runner,
                     session,
                     &mut helper,
-                    mode,
+                    apply::Operation::Apply(mode),
                     &build.store_path,
                     interrupt,
                     emit,
@@ -409,6 +414,7 @@ async fn build<F: Future<Output = ()> + Send>(
     if inhibitor.is_some() {
         emit(Event::SleepInhibited(true)).await;
     }
+    runner.record_actions(&[Action::Build]).await;
     let status = async {
         let process = runner.start_interruptible(command, interrupt).await?;
         runner
@@ -445,12 +451,13 @@ async fn apply_ready<F: Future<Output = ()> + Send>(
     runner: &CommandRunner,
     session: &mut history::Session,
     helper: &mut Option<RunningCommand>,
-    mode: Mode,
+    operation: apply::Operation,
     path: &Path,
     interrupt: &mut mpsc::Receiver<()>,
     emit: &(impl Fn(Event) -> F + Sync),
 ) -> Result<(), Error> {
     system_script(path).map_err(|_| Error::BuildResult)?;
+    let mode = operation.mode();
     let current = history::current_system();
     let to_pin = current
         .as_deref()
@@ -481,7 +488,7 @@ async fn apply_ready<F: Future<Output = ()> + Send>(
             Some(helper) => helper,
             None => apply::authorize(runner, mode, interrupt, emit).await?,
         };
-        apply::apply(runner, helper, mode, path, interrupt, emit, || {
+        apply::apply(runner, helper, operation, path, interrupt, emit, || {
             session.registered().map_err(history_error)
         })
         .await

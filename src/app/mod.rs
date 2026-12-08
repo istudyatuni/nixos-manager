@@ -13,6 +13,7 @@ use crate::{
     git,
     i18n::I18n,
     rebuild::{self, history::Snapshot},
+    session_log::LogSender,
     store_clean::{DiskUsage, Operation, Outcome},
     ui::{
         screens::{
@@ -105,7 +106,7 @@ pub enum Message {
 }
 
 impl App {
-    pub fn boot() -> (Self, Task<Message>) {
+    pub fn boot(log: Option<LogSender>) -> (Self, Task<Message>) {
         let (journal, receiver) = mpsc::channel(256);
         let app = Self {
             screen: Screen::Overview,
@@ -133,7 +134,7 @@ impl App {
             disk_usage_generation: 0,
             pending_close: None,
             overview: overview::State::default(),
-            commands: CommandRunner::new(journal),
+            commands: CommandRunner::new(journal).with_session_log(log),
             checking_repository: false,
             repository_generation: 0,
             settings_lookup_generation: 0,

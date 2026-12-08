@@ -3,7 +3,7 @@ use std::{io, path::Path};
 use tempfile::{Builder, TempDir};
 use tokio::fs;
 
-use crate::{command_runner::CommandRunner, config::Config};
+use crate::{command_runner::CommandRunner, config::Config, session_log::Action};
 
 use super::{
     Error,
@@ -25,6 +25,7 @@ pub async fn download(
     runner: &CommandRunner,
     config: &Config,
 ) -> Result<(WorkingCopy, DownloadChange), Error> {
+    runner.record_actions(&[Action::Download]).await;
     let tracking_ref = tracking_ref(&config.branch);
 
     let (head, change) = match fs::symlink_metadata(&config.path).await {

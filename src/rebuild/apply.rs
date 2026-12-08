@@ -12,9 +12,27 @@ use nixos_manager_apply_protocol::{
 use tokio::{process::Command, sync::mpsc};
 
 use super::{Error, Event, PKEXEC, Step, check_status, executable};
-use crate::command_runner::{CommandRunner, OutputError, RunningCommand};
+use crate::{
+    command_runner::{CommandRunner, OutputError, RunningCommand},
+    session_log::Action,
+};
 
 pub(super) const HELPER_NAME: &str = "nixos-manager-apply";
+
+#[derive(Clone, Copy)]
+pub(super) enum Operation {
+    Apply(Mode),
+    Rollback,
+}
+
+impl Operation {
+    pub(super) fn mode(self) -> Mode {
+        match self {
+            Self::Apply(mode) => mode,
+            Self::Rollback => Mode::Activate,
+        }
+    }
+}
 
 fn helper_command(argument: &str) -> Result<Command, Error> {
     let mut command = Command::new(PKEXEC);
@@ -92,12 +110,13 @@ pub(super) async fn authorize<F: Future<Output = ()> + Send>(
 pub(super) async fn apply<F: Future<Output = ()> + Send>(
     runner: &CommandRunner,
     mut helper: RunningCommand,
-    mode: Mode,
+    operation: Operation,
     path: &Path,
     interrupt: &mut mpsc::Receiver<()>,
     emit: &(impl Fn(Event) -> F + Sync),
     on_registered: impl FnOnce() -> Result<(), Error> + Send,
 ) -> Result<(), Error> {
+    let mode = operation.mode();
     let transfer = async {
         let mut input = path.as_os_str().as_bytes().to_vec();
         input.push(b'\n');
@@ -121,12 +140,16 @@ pub(super) async fn apply<F: Future<Output = ()> + Send>(
             input.clear();
         }
 
-        let step = match mode {
-            Mode::Boot => Step::Boot,
-            Mode::Activate => Step::Activate,
-            Mode::BootAndActivate => Step::BootAndActivate,
+        let (step, actions): (_, &[_]) = match operation {
+            Operation::Apply(Mode::Boot) => (Step::Boot, &[Action::Boot]),
+            Operation::Apply(Mode::Activate) => (Step::Activate, &[Action::Activate]),
+            Operation::Apply(Mode::BootAndActivate) => {
+                (Step::BootAndActivate, &[Action::Boot, Action::Activate])
+            }
+            Operation::Rollback => (Step::Activate, &[Action::Rollback]),
         };
         emit(Event::Started(step)).await;
+        runner.record_actions(actions).await;
         let mut activate = Command::new(path.join(SWITCH));
         activate.arg(mode.argument());
         runner.log_command(&activate).await;

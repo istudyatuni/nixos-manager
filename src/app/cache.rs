@@ -2,6 +2,7 @@ use iced::Task;
 
 use crate::{
     attic,
+    session_log::Action,
     ui::screens::{Screen, cache_settings},
 };
 
@@ -39,14 +40,19 @@ impl App {
                 let home = self.home.clone();
                 let runner = self.commands.clone();
                 Task::perform(
-                    async move { attic::connect(home.as_deref(), runner, connection).await },
+                    async move {
+                        runner.record_actions(&[Action::UpdateCache]).await;
+                        attic::connect(home.as_deref(), runner, connection).await
+                    },
                     Message::CacheConnected,
                 )
             }
             cache_settings::Action::Forget => {
                 let home = self.home.clone();
+                let runner = self.commands.clone();
                 Task::perform(
                     async move {
+                        runner.record_actions(&[Action::UpdateCache]).await;
                         tokio::task::spawn_blocking(move || attic::forget(home.as_deref()))
                             .await
                             .is_ok_and(|result| result.is_ok())
