@@ -42,6 +42,8 @@ pub enum Message {
     LogRetentionDaysChanged(LogKind, String),
     NotificationThresholdChanged(NotificationThreshold),
     NotificationMinutesChanged(String),
+    ToggleDurationMenu(DurationField),
+    CloseDurationMenu,
     RepositoryChanged(String),
     RepositoryBlurred,
     TokenChanged(String),
@@ -66,6 +68,7 @@ pub enum Action {
     Close,
     LookupBranches(Option<RemoteQuery>),
     PreviewLanguage(LanguagePreference),
+    FocusDuration(DurationField),
     Save(Config),
     RemoveBranches {
         repository: String,
@@ -114,10 +117,26 @@ pub enum Section {
     Repository,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LogKind {
     Regular,
     Empty,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DurationField {
+    Retention(LogKind),
+    Notifications,
+}
+
+impl DurationField {
+    pub fn input_id(self) -> &'static str {
+        match self {
+            Self::Retention(LogKind::Regular) => "log-retention-days",
+            Self::Retention(LogKind::Empty) => "empty-log-retention-days",
+            Self::Notifications => "notification-minutes",
+        }
+    }
 }
 
 pub struct State {
@@ -128,6 +147,7 @@ pub struct State {
     log_retention_days_input: String,
     empty_log_retention_days_input: String,
     notification_minutes_input: String,
+    duration_menu: Option<DurationField>,
     error: Option<SaveError>,
     saving: bool,
     git_available: bool,
@@ -174,6 +194,7 @@ impl State {
                 _ => DEFAULT_CUSTOM_NOTIFICATION_MINUTES,
             }
             .to_string(),
+            duration_menu: None,
             draft,
             error: None,
             saving: false,
@@ -514,6 +535,14 @@ impl State {
             return self.update_branch_removal(message, operation_idle);
         }
         match message {
+            Message::ToggleDurationMenu(field) => {
+                self.duration_menu = (self.duration_menu != Some(field)).then_some(field);
+                return Action::None;
+            }
+            Message::CloseDurationMenu => {
+                self.duration_menu = None;
+                return Action::None;
+            }
             Message::OpenBranchRemoval => {
                 if self.can_open_branch_removal(operation_idle) {
                     self.removal = Some(branch_removal::Dialog::default());
@@ -572,10 +601,16 @@ impl State {
                 }
                 self.log_line_limit_input = value;
             }
-            Message::LogRetentionChanged(kind, retention) => match kind {
-                LogKind::Regular => self.draft.log_retention = retention,
-                LogKind::Empty => self.draft.empty_log_retention = retention,
-            },
+            Message::LogRetentionChanged(kind, retention) => {
+                self.duration_menu = None;
+                match kind {
+                    LogKind::Regular => self.draft.log_retention = retention,
+                    LogKind::Empty => self.draft.empty_log_retention = retention,
+                }
+                if matches!(retention, LogRetention::Custom(_)) {
+                    return Action::FocusDuration(DurationField::Retention(kind));
+                }
+            }
             Message::LogRetentionDaysChanged(kind, value) => {
                 let (retention, input) = match kind {
                     LogKind::Regular => (
@@ -593,7 +628,11 @@ impl State {
                 *input = value;
             }
             Message::NotificationThresholdChanged(value) => {
-                self.draft.notification_threshold = value
+                self.duration_menu = None;
+                self.draft.notification_threshold = value;
+                if matches!(value, NotificationThreshold::Custom(_)) {
+                    return Action::FocusDuration(DurationField::Notifications);
+                }
             }
             Message::NotificationMinutesChanged(value) => {
                 self.notification_minutes_input = value;
@@ -639,6 +678,8 @@ impl State {
             | Message::TokenBlurred
             | Message::BranchBlurred
             | Message::InputFocused
+            | Message::ToggleDurationMenu(_)
+            | Message::CloseDurationMenu
             | Message::OpenBranchRemoval
             | Message::ToggleBranchRemoval(_)
             | Message::RemoveBranches

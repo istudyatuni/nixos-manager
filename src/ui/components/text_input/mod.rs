@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use iced::{
-    Element, Event, Font, Length, Pixels, Rectangle, Renderer, Size, Theme,
+    Element, Event, Font, Length, Padding, Pixels, Rectangle, Renderer, Size, Theme,
     advanced::{
         Clipboard, Layout, Shell, Widget, clipboard, input_method, layout, mouse, renderer,
         renderer::Renderer as _,
@@ -133,6 +133,11 @@ impl<'a, Message: Clone> TextInput<'a, Message> {
 
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.inner = self.inner.width(width);
+        self
+    }
+
+    pub fn padding(mut self, padding: impl Into<Padding>) -> Self {
+        self.inner = self.inner.padding(padding);
         self
     }
 

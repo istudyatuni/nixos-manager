@@ -47,6 +47,9 @@ impl App {
                     );
                 }
                 settings::Action::PreviewLanguage(language) => self.set_language(language),
+                settings::Action::FocusDuration(field) => {
+                    return iced::widget::operation::focus(field.input_id());
+                }
                 settings::Action::Save(draft) => return self.save_settings(draft),
             }
         }

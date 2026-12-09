@@ -5,7 +5,7 @@ use iced::{
         widget::{Operation, Tree, tree},
     },
     alignment::Horizontal,
-    touch,
+    keyboard, touch,
     widget::{container, space, text},
     window,
 };
@@ -360,6 +360,18 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer> for Popup<'_, Me
                 return;
             }
         };
+        if matches!(
+            event,
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                repeat: false,
+                ..
+            })
+        ) {
+            shell.publish(dismiss.clone());
+            shell.capture_event();
+            return;
+        }
         if !cursor.is_over(panel.bounds())
             && matches!(
                 event,

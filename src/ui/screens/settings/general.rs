@@ -2,22 +2,29 @@ use std::{fmt, num::NonZeroU32};
 
 use fluent_bundle::FluentArgs;
 use iced::{
-    Center, Element, Fill,
-    widget::{Column, Row, column, pick_list, row, space, text},
+    Center, Element, Fill, Padding,
+    alignment::Horizontal,
+    widget::{
+        Column, Row, button, column, container, pick_list, row, scrollable, space, stack, text,
+    },
 };
 
 use crate::{
     config::{LogRetention, MIN_LOG_LINE_LIMIT, NotificationThreshold, UI_SCALES},
     i18n::{I18n, LanguagePreference},
     ui::{
-        components::{icon, text_input::text_input},
-        style::{colors, pick_lists, spacing},
+        components::{icon, label_width, menu, popup, text_input::text_input},
+        style::{buttons, colors, containers, pick_lists, spacing},
     },
 };
 
 use super::{
-    DEFAULT_CUSTOM_LOG_RETENTION_DAYS, DEFAULT_CUSTOM_NOTIFICATION_MINUTES, LogKind, Message, State,
+    DEFAULT_CUSTOM_LOG_RETENTION_DAYS, DEFAULT_CUSTOM_NOTIFICATION_MINUTES, DurationField, LogKind,
+    Message, State,
 };
+
+const FIELD_WIDTH: f32 = 176.0;
+const ARROW_WIDTH: f32 = 34.0;
 
 impl State {
     pub(super) fn general_form<'a>(
@@ -34,7 +41,7 @@ impl State {
         .spacing(spacing::LG);
         let log_line_limit_invalid = self.log_line_limit_invalid();
         let log_line_limit = text_input("", &self.log_line_limit_input)
-            .width(176)
+            .width(FIELD_WIDTH)
             .digits_only()
             .invalid(log_line_limit_invalid)
             .on_input_maybe(editing.then_some(Message::LogLineLimitChanged))
@@ -97,42 +104,32 @@ impl State {
             LogKind::Regular => "settings-log-retention",
             LogKind::Empty => "settings-empty-log-retention",
         };
-        let selector = select_field(i18n.text(label), options, selected, editing, move |value| {
-            Message::LogRetentionChanged(kind, value)
-        });
-        let field = column![selector]
+        let control = self.duration_selector(
+            options,
+            selected,
+            editing,
+            matches!(selected, Custom(_)).then(|| CustomDuration {
+                field: DurationField::Retention(kind),
+                input,
+                unit: i18n.text("settings-log-retention-unit"),
+                invalid,
+                submit,
+            }),
+            move |value| Message::LogRetentionChanged(kind, value),
+        );
+        column![setting_row(i18n.text(label), control)]
             .push(matches!(kind, LogKind::Empty).then(|| {
                 text(i18n.text("settings-empty-log-retention-hint"))
                     .size(13)
                     .color(colors::TEXT_MUTED)
                     .wrapping(text::Wrapping::WordOrGlyph)
             }))
-            .spacing(spacing::SM);
-        column![field]
-            .push(matches!(selected, Custom(_)).then(|| {
-                let days = text_input("", input)
-                    .width(176)
-                    .digits_only()
-                    .invalid(invalid)
-                    .on_input_maybe(
-                        editing
-                            .then_some(move |value| Message::LogRetentionDaysChanged(kind, value)),
-                    )
-                    .on_submit_maybe(submit);
-                row![
-                    text(i18n.text("settings-log-retention-days")).size(14),
-                    space().width(Fill),
-                    Element::from(days),
-                ]
-                .align_y(Center)
-                .spacing(spacing::LG)
-            }))
             .push(invalid.then(|| {
                 text(i18n.text("settings-log-retention-days-invalid"))
                     .size(13)
                     .color(colors::DANGER)
             }))
-            .spacing(spacing::LG)
+            .spacing(spacing::SM)
     }
 
     fn notifications<'a>(
@@ -141,46 +138,134 @@ impl State {
         editing: bool,
         submit: Option<Message>,
     ) -> Column<'a, Message> {
-        let threshold = self.draft.notification_threshold;
-        let custom = self
-            .notification_minutes()
-            .unwrap_or(DEFAULT_CUSTOM_NOTIFICATION_MINUTES);
+        use NotificationThreshold::{
+            Custom, Hour, Never, TenMinutes, ThirtyMinutes, TwentyMinutes,
+        };
+
+        let selected = self.draft.notification_threshold;
+        let custom = match selected {
+            Custom(_) => selected,
+            _ => Custom(
+                self.notification_minutes()
+                    .unwrap_or(DEFAULT_CUSTOM_NOTIFICATION_MINUTES),
+            ),
+        };
+        let options = [
+            (Never, "settings-notification-never"),
+            (TenMinutes, "settings-notification-ten-minutes"),
+            (TwentyMinutes, "settings-notification-twenty-minutes"),
+            (ThirtyMinutes, "settings-notification-thirty-minutes"),
+            (Hour, "settings-notification-hour"),
+            (custom, "settings-notification-custom"),
+        ]
+        .into_iter()
+        .map(|(value, key)| SelectOption {
+            value,
+            label: i18n.text(key),
+        })
+        .collect();
         let invalid = self.notification_minutes_invalid();
+        let control = self.duration_selector(
+            options,
+            selected,
+            editing,
+            matches!(selected, Custom(_)).then(|| CustomDuration {
+                field: DurationField::Notifications,
+                input: &self.notification_minutes_input,
+                unit: i18n.text("settings-notification-unit"),
+                invalid,
+                submit,
+            }),
+            Message::NotificationThresholdChanged,
+        );
         column![
             text(i18n.text("settings-notifications-section")).size(18),
             column![
-                notification_field(i18n, threshold, custom, editing),
+                setting_row(i18n.text("settings-notification-threshold"), control),
                 text(i18n.text("settings-notification-threshold-hint"))
                     .size(13)
                     .color(colors::TEXT_MUTED)
                     .wrapping(text::Wrapping::WordOrGlyph),
             ]
+            .push(invalid.then(|| {
+                text(i18n.text("settings-notification-minutes-invalid"))
+                    .size(13)
+                    .color(colors::DANGER)
+            }))
             .spacing(spacing::SM),
         ]
-        .push(
-            matches!(threshold, NotificationThreshold::Custom(_)).then(|| {
-                let minutes = text_input("", &self.notification_minutes_input)
-                    .width(176)
-                    .digits_only()
-                    .invalid(invalid)
-                    .on_input_maybe(editing.then_some(Message::NotificationMinutesChanged))
-                    .on_submit_maybe(submit);
-                row![
-                    text(i18n.text("settings-notification-minutes")).size(14),
-                    space().width(Fill),
-                    minutes,
-                ]
-                .align_y(Center)
-                .spacing(spacing::LG)
-            }),
-        )
-        .push(invalid.then(|| {
-            text(i18n.text("settings-notification-minutes-invalid"))
-                .size(13)
-                .color(colors::DANGER)
-        }))
         .spacing(spacing::LG)
     }
+
+    fn duration_selector<'a, T: Clone + PartialEq + 'a>(
+        &self,
+        options: Vec<SelectOption<T>>,
+        selected: T,
+        editing: bool,
+        custom: Option<CustomDuration<'a>>,
+        on_select: impl Fn(T) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        let Some(custom) = custom else {
+            return selector(options, selected, editing, on_select);
+        };
+        let field = custom.field;
+        let open = editing && self.duration_menu == Some(field);
+        let unit_width = label_width(&custom.unit, 13.0.into());
+        let input = text_input("", custom.input)
+            .id(field.input_id())
+            .width(FIELD_WIDTH)
+            .padding(Padding {
+                right: ARROW_WIDTH + unit_width + spacing::MD,
+                ..[8.0, 10.0].into()
+            })
+            .digits_only()
+            .invalid(custom.invalid)
+            .on_input_maybe(editing.then_some(move |value| match field {
+                DurationField::Retention(kind) => Message::LogRetentionDaysChanged(kind, value),
+                DurationField::Notifications => Message::NotificationMinutesChanged(value),
+            }))
+            .on_submit_maybe(custom.submit.filter(|_| !open));
+        let arrow = button(container(icon::chevron_down().size(14)).center(Fill))
+            .width(ARROW_WIDTH)
+            .height(Fill)
+            .padding(0)
+            .style(buttons::bare)
+            .on_press_maybe(editing.then_some(Message::ToggleDurationMenu(field)));
+        let suffix = container(
+            row![text(custom.unit).size(13).color(colors::TEXT_MUTED), arrow].align_y(Center),
+        )
+        .align_right(Fill)
+        .height(Fill);
+        let panel = open.then(|| {
+            let items = Column::with_children(options.into_iter().map(|option| {
+                let active = option.value == selected;
+                menu::item(
+                    text(option.label).size(15),
+                    Some(on_select(option.value)),
+                    active,
+                )
+            }));
+            container(scrollable(items).spacing(spacing::SM))
+                .width(FIELD_WIDTH)
+                .padding(spacing::SM)
+                .style(containers::card)
+                .into()
+        });
+        popup::on_click_below(
+            stack![input, suffix],
+            panel,
+            Message::CloseDurationMenu,
+            Horizontal::Right,
+        )
+    }
+}
+
+struct CustomDuration<'a> {
+    field: DurationField,
+    input: &'a str,
+    unit: String,
+    invalid: bool,
+    submit: Option<Message>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -237,41 +322,6 @@ fn scale_field(i18n: &I18n, selected: u16, editing: bool) -> Row<'_, Message> {
     )
 }
 
-fn notification_field(
-    i18n: &I18n,
-    selected: NotificationThreshold,
-    custom_minutes: NonZeroU32,
-    editing: bool,
-) -> Row<'_, Message> {
-    use NotificationThreshold::{Custom, Hour, Never, TenMinutes, ThirtyMinutes, TwentyMinutes};
-
-    let custom = match selected {
-        Custom(_) => selected,
-        _ => Custom(custom_minutes),
-    };
-    let options = [
-        (Never, "settings-notification-never"),
-        (TenMinutes, "settings-notification-ten-minutes"),
-        (TwentyMinutes, "settings-notification-twenty-minutes"),
-        (ThirtyMinutes, "settings-notification-thirty-minutes"),
-        (Hour, "settings-notification-hour"),
-        (custom, "settings-notification-custom"),
-    ]
-    .into_iter()
-    .map(|(value, key)| SelectOption {
-        value,
-        label: i18n.text(key),
-    })
-    .collect();
-    select_field(
-        i18n.text("settings-notification-threshold"),
-        options,
-        selected,
-        editing,
-        Message::NotificationThresholdChanged,
-    )
-}
-
 fn select_field<'a, T: Clone + PartialEq + 'a>(
     label: String,
     options: Vec<SelectOption<T>>,
@@ -279,16 +329,24 @@ fn select_field<'a, T: Clone + PartialEq + 'a>(
     editing: bool,
     on_select: impl Fn(T) -> Message + 'a,
 ) -> Row<'a, Message> {
+    setting_row(label, selector(options, selected, editing, on_select))
+}
+
+fn selector<'a, T: Clone + PartialEq + 'a>(
+    options: Vec<SelectOption<T>>,
+    selected: T,
+    editing: bool,
+    on_select: impl Fn(T) -> Message + 'a,
+) -> Element<'a, Message> {
     let selected = options
         .iter()
         .find(|option| option.value == selected)
         .cloned();
 
-    let width = 176;
-    let control: Element<'_, Message> = if editing {
+    if editing {
         pick_list(options, selected, move |option| on_select(option.value))
             .handle(icon::pick_list_handle())
-            .width(width)
+            .width(FIELD_WIDTH)
             .text_size(15)
             .padding([8, 10])
             .style(pick_lists::field)
@@ -296,10 +354,12 @@ fn select_field<'a, T: Clone + PartialEq + 'a>(
             .into()
     } else {
         text_input("", selected.as_ref().map_or("", |option| &option.label))
-            .width(width)
+            .width(FIELD_WIDTH)
             .into()
-    };
+    }
+}
 
+fn setting_row(label: String, control: Element<'_, Message>) -> Row<'_, Message> {
     row![text(label).size(14), space().width(Fill), control,]
         .align_y(Center)
         .spacing(spacing::LG)

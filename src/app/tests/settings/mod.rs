@@ -64,7 +64,7 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
     let hint = labels.bounds("Applies to sessions without actions");
     assert!(labels.bounds("Keep logs for").y < empty_retention.y);
     assert!(empty_retention.y + empty_retention.height <= hint.y);
-    assert!(!labels.contains("Number of days"));
+    assert_eq!(labels.inputs.len(), 1);
     assert!(!labels.contains("GitHub repository URL"));
     assert!(labels.bounds("Logs").y < labels.bounds("Notifications").y);
     let threshold = labels.bounds("Notify for operations longer than");
@@ -72,15 +72,6 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
         "You’ll be notified when an operation finishes if it took longer than the selected time",
     );
     assert!(threshold.y + threshold.height <= hint.y);
-    assert!(!labels.contains("Number of minutes"));
-    let _ = app.update(Message::Settings(
-        settings::Message::NotificationThresholdChanged(NotificationThreshold::Custom(
-            10.try_into().unwrap(),
-        )),
-    ));
-    let labels = layout(&mut app.view(), &renderer, Size::new(800.0, 1000.0)).2;
-    assert!(labels.contains("Number of minutes"));
-
     let _ = app.update(Message::Settings(settings::Message::LogLineLimitChanged(
         "100".into(),
     )));
@@ -116,6 +107,112 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
         reopened.overview.journal_text().as_deref(),
         Some(trimmed_log.as_str())
     );
+}
+
+#[tokio::test]
+async fn custom_durations_are_edited_inline_and_the_arrow_restores_presets() {
+    use settings::{DurationField, LogKind, Message as Settings};
+
+    let mut app = boot_with_cache(Ok(None));
+    let _ = app.update(Message::OpenSettings);
+    let renderer = headless().await;
+    let size = Size::new(800.0, 1000.0);
+    let viewport = Rectangle::with_size(size);
+    let click = [
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ];
+    let days = LogRetention::Custom(30.try_into().unwrap());
+    for (field, label, custom, preset) in [
+        (
+            DurationField::Retention(LogKind::Regular),
+            "Keep logs for",
+            Settings::LogRetentionChanged(LogKind::Regular, days),
+            "1 week",
+        ),
+        (
+            DurationField::Retention(LogKind::Empty),
+            "Keep empty logs for",
+            Settings::LogRetentionChanged(LogKind::Empty, days),
+            "1 month",
+        ),
+        (
+            DurationField::Notifications,
+            "Notify for operations longer than",
+            Settings::NotificationThresholdChanged(NotificationThreshold::Custom(
+                10.try_into().unwrap(),
+            )),
+            "20 minutes",
+        ),
+    ] {
+        let before = layout(&mut app.view(), &renderer, size).2;
+        let _ = app.update(Message::Settings(custom));
+        let mut messages = Vec::new();
+        {
+            let mut view = app.view();
+            let (mut tree, node, labels) = layout(&mut view, &renderer, size);
+            assert_eq!(labels.inputs.len(), before.inputs.len() + 1);
+            let label = labels.bounds(label);
+            let input = labels
+                .inputs
+                .iter()
+                .find(|input| (input.center_y() - label.center_y()).abs() < 1.0)
+                .expect("custom input on the same row");
+            let arrow = labels.bounds(icon::glyph("chevron_down"));
+            assert!(input.contains(arrow.center()));
+            for event in &click {
+                view.as_widget_mut().update(
+                    &mut tree,
+                    event,
+                    Layout::new(&node),
+                    mouse::Cursor::Available(arrow.center()),
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &viewport,
+                );
+            }
+        }
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Settings(Settings::ToggleDurationMenu(opened))] if *opened == field
+        ));
+        let _ = app.update(messages.pop().unwrap());
+        {
+            let mut view = app.view();
+            let (mut tree, node, _) = layout(&mut view, &renderer, size);
+            let mut overlay = overlay::Nested::new(
+                view.as_widget_mut()
+                    .overlay(
+                        &mut tree,
+                        Layout::new(&node),
+                        &renderer,
+                        &viewport,
+                        Vector::ZERO,
+                    )
+                    .expect("duration menu"),
+            );
+            let node = overlay.layout(&renderer, size);
+            let layout = Layout::new(&node);
+            let mut labels = Labels::default();
+            overlay.operate(layout, &renderer, &mut labels);
+            let cursor = mouse::Cursor::Available(labels.bounds(preset).center());
+            for event in &click {
+                overlay.update(
+                    event,
+                    layout,
+                    cursor,
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                );
+            }
+        }
+        assert_eq!(messages.len(), 1);
+        let _ = app.update(messages.pop().unwrap());
+        let after = layout(&mut app.view(), &renderer, size).2;
+        assert_eq!(after.inputs.len(), before.inputs.len());
+    }
 }
 
 #[tokio::test]
