@@ -18,10 +18,7 @@ use crate::{
     },
 };
 
-use super::{
-    DEFAULT_CUSTOM_LOG_RETENTION_DAYS, DEFAULT_CUSTOM_NOTIFICATION_MINUTES, DurationField, LogKind,
-    Message, State,
-};
+use super::{DurationField, LogKind, Message, State};
 
 const FIELD_WIDTH: f32 = 176.0;
 const ARROW_WIDTH: f32 = 34.0;
@@ -79,20 +76,16 @@ impl State {
         use LogRetention::{Custom, Day, Disabled, Forever, Month, Week, Year};
 
         let (selected, input) = self.log_retention(kind);
-        let days = input.parse::<NonZeroU32>().ok();
-        let custom = match selected {
-            Custom(_) => selected,
-            _ => Custom(days.unwrap_or(DEFAULT_CUSTOM_LOG_RETENTION_DAYS)),
-        };
-        let invalid = matches!(selected, Custom(_)) && days.is_none();
+        let preset = (!matches!(selected, Custom(_))).then_some(selected);
+        let invalid = preset.is_none() && input.parse::<NonZeroU32>().is_err();
         let options = [
-            (Disabled, "settings-log-retention-disabled"),
-            (Day, "settings-log-retention-day"),
-            (Week, "settings-log-retention-week"),
-            (Month, "settings-log-retention-month"),
-            (Year, "settings-log-retention-year"),
-            (Forever, "settings-log-retention-forever"),
-            (custom, "settings-log-retention-custom"),
+            (Some(Disabled), "settings-log-retention-disabled"),
+            (Some(Day), "settings-log-retention-day"),
+            (Some(Week), "settings-log-retention-week"),
+            (Some(Month), "settings-log-retention-month"),
+            (Some(Year), "settings-log-retention-year"),
+            (Some(Forever), "settings-log-retention-forever"),
+            (None, "settings-log-retention-custom"),
         ]
         .into_iter()
         .map(|(value, key)| SelectOption {
@@ -104,18 +97,22 @@ impl State {
             LogKind::Regular => "settings-log-retention",
             LogKind::Empty => "settings-empty-log-retention",
         };
+        let field = DurationField::Retention(kind);
         let control = self.duration_selector(
             options,
-            selected,
+            preset,
             editing,
-            matches!(selected, Custom(_)).then(|| CustomDuration {
-                field: DurationField::Retention(kind),
+            preset.is_none().then(|| CustomDuration {
+                field,
                 input,
                 unit: i18n.text("settings-log-retention-unit"),
                 invalid,
                 submit,
             }),
-            move |value| Message::LogRetentionChanged(kind, value),
+            move |value| match value {
+                Some(retention) => Message::LogRetentionChanged(kind, retention),
+                None => Message::EditCustomDuration(field),
+            },
         );
         column![setting_row(i18n.text(label), control)]
             .push(matches!(kind, LogKind::Empty).then(|| {
@@ -143,20 +140,14 @@ impl State {
         };
 
         let selected = self.draft.notification_threshold;
-        let custom = match selected {
-            Custom(_) => selected,
-            _ => Custom(
-                self.notification_minutes()
-                    .unwrap_or(DEFAULT_CUSTOM_NOTIFICATION_MINUTES),
-            ),
-        };
+        let preset = (!matches!(selected, Custom(_))).then_some(selected);
         let options = [
-            (Never, "settings-notification-never"),
-            (TenMinutes, "settings-notification-ten-minutes"),
-            (TwentyMinutes, "settings-notification-twenty-minutes"),
-            (ThirtyMinutes, "settings-notification-thirty-minutes"),
-            (Hour, "settings-notification-hour"),
-            (custom, "settings-notification-custom"),
+            (Some(Never), "settings-notification-never"),
+            (Some(TenMinutes), "settings-notification-ten-minutes"),
+            (Some(TwentyMinutes), "settings-notification-twenty-minutes"),
+            (Some(ThirtyMinutes), "settings-notification-thirty-minutes"),
+            (Some(Hour), "settings-notification-hour"),
+            (None, "settings-notification-custom"),
         ]
         .into_iter()
         .map(|(value, key)| SelectOption {
@@ -165,18 +156,22 @@ impl State {
         })
         .collect();
         let invalid = self.notification_minutes_invalid();
+        let field = DurationField::Notifications;
         let control = self.duration_selector(
             options,
-            selected,
+            preset,
             editing,
-            matches!(selected, Custom(_)).then(|| CustomDuration {
-                field: DurationField::Notifications,
+            preset.is_none().then(|| CustomDuration {
+                field,
                 input: &self.notification_minutes_input,
                 unit: i18n.text("settings-notification-unit"),
                 invalid,
                 submit,
             }),
-            Message::NotificationThresholdChanged,
+            move |value| match value {
+                Some(threshold) => Message::NotificationThresholdChanged(threshold),
+                None => Message::EditCustomDuration(field),
+            },
         );
         column![
             text(i18n.text("settings-notifications-section")).size(18),

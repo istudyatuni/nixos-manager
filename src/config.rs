@@ -34,6 +34,20 @@ pub enum LogRetention {
     Custom(NonZeroU32),
 }
 
+impl LogRetention {
+    pub fn days(self) -> Option<u32> {
+        Some(match self {
+            Self::Disabled => 0,
+            Self::Day => 1,
+            Self::Week => 7,
+            Self::Month => 30,
+            Self::Year => 365,
+            Self::Forever => return None,
+            Self::Custom(days) => days.get(),
+        })
+    }
+}
+
 pub const fn default_empty_log_retention() -> LogRetention {
     LogRetention::Day
 }
@@ -51,16 +65,20 @@ pub enum NotificationThreshold {
 }
 
 impl NotificationThreshold {
-    pub fn exceeded_by(self, elapsed: Duration) -> bool {
-        let minutes = match self {
-            Self::Never => return false,
+    pub fn minutes(self) -> Option<NonZeroU32> {
+        NonZeroU32::new(match self {
+            Self::Never => 0,
             Self::TenMinutes => 10,
             Self::TwentyMinutes => 20,
             Self::ThirtyMinutes => 30,
             Self::Hour => 60,
             Self::Custom(minutes) => minutes.get(),
-        };
-        elapsed > Duration::from_secs(u64::from(minutes) * 60)
+        })
+    }
+
+    pub fn exceeded_by(self, elapsed: Duration) -> bool {
+        self.minutes()
+            .is_some_and(|minutes| elapsed > Duration::from_secs(u64::from(minutes.get()) * 60))
     }
 }
 

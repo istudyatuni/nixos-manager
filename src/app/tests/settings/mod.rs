@@ -122,31 +122,25 @@ async fn custom_durations_are_edited_inline_and_the_arrow_restores_presets() {
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
     ];
-    let days = LogRetention::Custom(30.try_into().unwrap());
-    for (field, label, custom, preset) in [
+    for (field, label, preset) in [
         (
             DurationField::Retention(LogKind::Regular),
             "Keep logs for",
-            Settings::LogRetentionChanged(LogKind::Regular, days),
             "1 week",
         ),
         (
             DurationField::Retention(LogKind::Empty),
             "Keep empty logs for",
-            Settings::LogRetentionChanged(LogKind::Empty, days),
             "1 month",
         ),
         (
             DurationField::Notifications,
             "Notify for operations longer than",
-            Settings::NotificationThresholdChanged(NotificationThreshold::Custom(
-                10.try_into().unwrap(),
-            )),
             "20 minutes",
         ),
     ] {
         let before = layout(&mut app.view(), &renderer, size).2;
-        let _ = app.update(Message::Settings(custom));
+        let _ = app.update(Message::Settings(Settings::EditCustomDuration(field)));
         let mut messages = Vec::new();
         {
             let mut view = app.view();

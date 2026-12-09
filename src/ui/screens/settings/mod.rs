@@ -30,9 +30,6 @@ mod general;
 mod repository_input;
 use repository_input::RepositoryInput;
 
-const DEFAULT_CUSTOM_LOG_RETENTION_DAYS: NonZeroU32 = NonZeroU32::new(30).unwrap();
-const DEFAULT_CUSTOM_NOTIFICATION_MINUTES: NonZeroU32 = NonZeroU32::new(10).unwrap();
-
 #[derive(Clone)]
 pub enum Message {
     LanguageChanged(LanguagePreference),
@@ -42,6 +39,7 @@ pub enum Message {
     LogRetentionDaysChanged(LogKind, String),
     NotificationThresholdChanged(NotificationThreshold),
     NotificationMinutesChanged(String),
+    EditCustomDuration(DurationField),
     ToggleDurationMenu(DurationField),
     CloseDurationMenu,
     RepositoryChanged(String),
@@ -187,13 +185,14 @@ impl State {
             branch_invalid: false,
             show_access_errors: false,
             log_line_limit_input: draft.log_line_limit.to_string(),
-            log_retention_days_input: custom_retention_input(draft.log_retention),
-            empty_log_retention_days_input: custom_retention_input(draft.empty_log_retention),
-            notification_minutes_input: match draft.notification_threshold {
-                NotificationThreshold::Custom(minutes) => minutes,
-                _ => DEFAULT_CUSTOM_NOTIFICATION_MINUTES,
-            }
-            .to_string(),
+            log_retention_days_input: custom_retention_days(draft.log_retention).to_string(),
+            empty_log_retention_days_input: custom_retention_days(draft.empty_log_retention)
+                .to_string(),
+            notification_minutes_input: draft
+                .notification_threshold
+                .minutes()
+                .unwrap_or(NonZeroU32::MIN)
+                .to_string(),
             duration_menu: None,
             draft,
             error: None,
@@ -244,6 +243,19 @@ impl State {
             LogKind::Empty => (
                 self.draft.empty_log_retention,
                 &self.empty_log_retention_days_input,
+            ),
+        }
+    }
+
+    fn log_retention_mut(&mut self, kind: LogKind) -> (&mut LogRetention, &mut String) {
+        match kind {
+            LogKind::Regular => (
+                &mut self.draft.log_retention,
+                &mut self.log_retention_days_input,
+            ),
+            LogKind::Empty => (
+                &mut self.draft.empty_log_retention,
+                &mut self.empty_log_retention_days_input,
             ),
         }
     }
@@ -603,25 +615,10 @@ impl State {
             }
             Message::LogRetentionChanged(kind, retention) => {
                 self.duration_menu = None;
-                match kind {
-                    LogKind::Regular => self.draft.log_retention = retention,
-                    LogKind::Empty => self.draft.empty_log_retention = retention,
-                }
-                if matches!(retention, LogRetention::Custom(_)) {
-                    return Action::FocusDuration(DurationField::Retention(kind));
-                }
+                *self.log_retention_mut(kind).0 = retention;
             }
             Message::LogRetentionDaysChanged(kind, value) => {
-                let (retention, input) = match kind {
-                    LogKind::Regular => (
-                        &mut self.draft.log_retention,
-                        &mut self.log_retention_days_input,
-                    ),
-                    LogKind::Empty => (
-                        &mut self.draft.empty_log_retention,
-                        &mut self.empty_log_retention_days_input,
-                    ),
-                };
+                let (retention, input) = self.log_retention_mut(kind);
                 if let Ok(days) = value.parse() {
                     *retention = LogRetention::Custom(days);
                 }
@@ -630,15 +627,34 @@ impl State {
             Message::NotificationThresholdChanged(value) => {
                 self.duration_menu = None;
                 self.draft.notification_threshold = value;
-                if matches!(value, NotificationThreshold::Custom(_)) {
-                    return Action::FocusDuration(DurationField::Notifications);
-                }
             }
             Message::NotificationMinutesChanged(value) => {
                 self.notification_minutes_input = value;
                 if let Some(minutes) = self.notification_minutes() {
                     self.draft.notification_threshold = NotificationThreshold::Custom(minutes);
                 }
+            }
+            Message::EditCustomDuration(field) => {
+                self.duration_menu = None;
+                match field {
+                    DurationField::Retention(kind) => {
+                        let (retention, input) = self.log_retention_mut(kind);
+                        if !matches!(retention, LogRetention::Custom(_)) {
+                            let days = custom_retention_days(*retention);
+                            *retention = LogRetention::Custom(days);
+                            *input = days.to_string();
+                        }
+                    }
+                    DurationField::Notifications => {
+                        let threshold = &mut self.draft.notification_threshold;
+                        if !matches!(threshold, NotificationThreshold::Custom(_)) {
+                            let minutes = threshold.minutes().unwrap_or(NonZeroU32::MIN);
+                            *threshold = NotificationThreshold::Custom(minutes);
+                            self.notification_minutes_input = minutes.to_string();
+                        }
+                    }
+                }
+                return Action::FocusDuration(field);
             }
             Message::RepositoryChanged(value) => {
                 let repository = github_repository(value.trim());
@@ -958,12 +974,12 @@ fn same_repository(first: &str, second: &str) -> bool {
     first.eq_ignore_ascii_case(second)
 }
 
-fn custom_retention_input(retention: LogRetention) -> String {
-    match retention {
-        LogRetention::Custom(days) => days,
-        _ => DEFAULT_CUSTOM_LOG_RETENTION_DAYS,
-    }
-    .to_string()
+fn custom_retention_days(retention: LogRetention) -> NonZeroU32 {
+    retention
+        .days()
+        .or_else(|| LogRetention::Year.days())
+        .and_then(NonZeroU32::new)
+        .unwrap_or(NonZeroU32::MIN)
 }
 
 fn parse_log_line_limit(input: &str) -> Option<NonZeroUsize> {
@@ -1022,18 +1038,35 @@ mod tests {
     }
 
     #[test]
-    fn custom_log_retention_requires_a_positive_number_of_days() {
-        for (kind, key, default) in [
-            (LogKind::Regular, "log_retention", LogRetention::Month),
-            (LogKind::Empty, "empty_log_retention", LogRetention::Day),
+    fn custom_log_retention_starts_from_the_preset_and_requires_positive_days() {
+        for (kind, key, default, default_days) in [
+            (LogKind::Regular, "log_retention", LogRetention::Month, "30"),
+            (
+                LogKind::Empty,
+                "empty_log_retention",
+                LogRetention::Day,
+                "1",
+            ),
         ] {
             let mut state = State::new(Section::General, None, None, false);
-            assert_eq!(state.log_retention(kind), (default, "30"));
-            let days = state.log_retention(kind).1.parse().unwrap();
-            state.update(
-                Message::LogRetentionChanged(kind, LogRetention::Custom(days)),
-                true,
-            );
+            assert_eq!(state.log_retention(kind).0, default);
+            let edit = Message::EditCustomDuration(DurationField::Retention(kind));
+            state.update(edit.clone(), true);
+            assert_eq!(state.log_retention(kind).1, default_days);
+            for (preset, days) in [
+                (LogRetention::Disabled, "1"),
+                (LogRetention::Week, "7"),
+                (LogRetention::Year, "365"),
+                (LogRetention::Month, "30"),
+                (LogRetention::Forever, "365"),
+            ] {
+                state.update(Message::LogRetentionChanged(kind, preset), true);
+                state.update(edit.clone(), true);
+                assert_eq!(
+                    state.log_retention(kind),
+                    (LogRetention::Custom(days.parse().unwrap()), days)
+                );
+            }
             assert!(state.can_save(true));
             for value in ["", "0", "7x", "-1", "4294967296"] {
                 state.update(Message::LogRetentionDaysChanged(kind, value.into()), true);
@@ -1055,19 +1088,29 @@ mod tests {
     }
 
     #[test]
-    fn custom_notification_threshold_defaults_to_ten_minutes_and_saves_positive_values() {
+    fn custom_notification_threshold_starts_from_the_preset_and_saves_positive_values() {
         let mut state = State::new(Section::General, None, None, false);
         assert_eq!(
             state.draft.notification_threshold,
             NotificationThreshold::TenMinutes
         );
+        let edit = Message::EditCustomDuration(DurationField::Notifications);
+        state.update(edit.clone(), true);
         assert_eq!(state.notification_minutes_input, "10");
-        state.update(
-            Message::NotificationThresholdChanged(NotificationThreshold::Custom(
-                state.notification_minutes().unwrap(),
-            )),
-            true,
-        );
+        for (preset, minutes) in [
+            (NotificationThreshold::Never, "1"),
+            (NotificationThreshold::TwentyMinutes, "20"),
+            (NotificationThreshold::ThirtyMinutes, "30"),
+            (NotificationThreshold::Hour, "60"),
+        ] {
+            state.update(Message::NotificationThresholdChanged(preset), true);
+            state.update(edit.clone(), true);
+            assert_eq!(state.notification_minutes_input, minutes);
+            assert_eq!(
+                state.draft.notification_threshold,
+                NotificationThreshold::Custom(minutes.parse().unwrap())
+            );
+        }
         for value in ["", "0", "-1", "4294967296"] {
             state.update(Message::NotificationMinutesChanged(value.into()), true);
             assert!(state.notification_minutes_invalid());

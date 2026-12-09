@@ -14,16 +14,9 @@ pub fn clean(retention: LogRetention, empty_retention: LogRetention) -> io::Resu
 }
 
 fn max_age(retention: LogRetention) -> Option<TimeDelta> {
-    let days = match retention {
-        LogRetention::Disabled => 0,
-        LogRetention::Day => 1,
-        LogRetention::Week => 7,
-        LogRetention::Month => 30,
-        LogRetention::Year => 365,
-        LogRetention::Custom(days) => i64::from(days.get()),
-        LogRetention::Forever => return None,
-    };
-    Some(TimeDelta::days(days))
+    retention
+        .days()
+        .map(|days| TimeDelta::days(i64::from(days)))
 }
 
 fn clean_in(
