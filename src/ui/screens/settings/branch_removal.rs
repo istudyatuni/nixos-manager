@@ -311,7 +311,7 @@ mod tests {
         assert!(state.removing_branches());
         assert!(matches!(state.update(Message::Cancel, true), Action::None));
         git(&["worktree", "add", "linked", "other"]);
-        assert!(!git::remove_branches(&runner, &path, &repository, &names).await);
+        assert!(!git::remove_branches(&runner, Some(&path), &repository, &names).await);
         git(&["show-ref", "--verify", "refs/remotes/origin/old"]);
         state.branch_removal_finished(false);
         let (_, handle) = iced::Task::<()>::none().abortable();

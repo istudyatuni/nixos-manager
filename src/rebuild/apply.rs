@@ -59,6 +59,7 @@ pub(super) async fn delete_generations(
     command.args(delete_generation_args(
         generations.iter().map(|entry| entry.number),
     ));
+    let runner = runner.trace_command();
     runner.log_command(&command).await;
     let status = runner
         .output_with_error_kind(&mut helper)

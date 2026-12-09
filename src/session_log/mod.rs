@@ -66,9 +66,12 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Download,
+    RemoveBranches,
+    LoadRemoteBranches,
     Build,
     Activate,
     Rollback,
+    RemoveBuildHistoryEntries,
     Boot,
     Estimate,
     Clean,
@@ -82,10 +85,18 @@ pub enum FailureReason {
     RepositoryPathError,
     NotRepository,
     InvalidRepositoryOrigin,
+    InvalidBranchSelection,
+    RemoteBranchesNetworkError,
+    RemoteBranchesAccessDenied,
+    RemoteBranchesAuthenticationFailed,
+    RemoteBranchesUnavailable,
     RepositoryHasLocalChanges,
     RepositoryRevisionMismatch,
     BuildResultInvalid,
     BuildHistoryWriteFailed,
+    BuildHistoryRemovalFailed,
+    BuildHistorySelectionChanged,
+    AuthorizationFailed,
     RebuildFailed,
     CacheMetadataPrepareFailed,
     CacheMetadataWriteFailed,
@@ -464,6 +475,130 @@ mod tests {
     use crate::{command_runner::CommandRunner, config::Config, git};
     use serde_json::{Value, json};
     use tokio::{process::Command, runtime};
+
+    #[test]
+    fn records_explicit_remote_branch_lookup_but_not_head_lookup() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let datetime = "2000-01-01T00:00:00Z".parse().unwrap();
+        let log = SessionLog::start_in(directory.path().to_owned(), datetime, None)?;
+        let sender = log.sender();
+        let location = sender.location();
+        let (journal_sender, _journal) = mpsc::channel(16);
+        let runner = CommandRunner::new(journal_sender).with_session_log(Some(sender));
+        runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                // This path is rejected before Git can make a network request.
+                let invalid_repository = "./invalid-repository";
+                assert!(matches!(
+                    git::remote_head(&runner, invalid_repository, "").await,
+                    Err(git::RemoteBranchesError::Unavailable)
+                ));
+                assert!(matches!(
+                    git::remote_branches(&runner, invalid_repository, "", None).await,
+                    Err(git::RemoteBranchesError::Unavailable)
+                ));
+            });
+        log.finish();
+
+        let history: Value =
+            serde_json::from_slice(&fs::read(location.history_path.get().unwrap())?)?;
+        assert_eq!(
+            history["actions_history"],
+            json!([{
+                "action": "load_remote_branches",
+                "failed": true,
+                "failed_reason": "remote_branches_unavailable"
+            }]),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn records_branch_deletions_and_marks_the_failed_command_output() -> io::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let repository = "https://github.com/example/config";
+        let worktree = temporary.path().join("repo");
+        fs::create_dir(&worktree)?;
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .current_dir(&worktree)
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "-c",
+                    "commit.gpgSign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-b", "main"]);
+        git(&["remote", "add", "origin", repository]);
+        git(&["commit", "--allow-empty", "-m", "initial commit"]);
+        git(&["branch", "merged"]);
+        git(&["switch", "-c", "test"]);
+        git(&["commit", "--allow-empty", "-m", "unmerged commit"]);
+        git(&["switch", "main"]);
+
+        let datetime = "2000-01-01T00:00:00Z".parse().unwrap();
+        let log = SessionLog::start_in(temporary.path().join("logs"), datetime, None)?;
+        let sender = log.sender();
+        let location = sender.location();
+        let (journal_sender, mut journal) = mpsc::channel(128);
+        let runner = CommandRunner::new(journal_sender).with_session_log(Some(sender));
+        runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                assert!(
+                    !git::remove_branches(&runner, Some(&worktree), repository, &["test".into()])
+                        .await
+                );
+                assert!(
+                    git::remove_branches(&runner, Some(&worktree), repository, &["merged".into()])
+                        .await
+                );
+                assert!(!git::remove_branches(&runner, None, repository, &["test".into()]).await);
+            });
+        log.finish();
+
+        let lines: Vec<_> = std::iter::from_fn(|| journal.try_recv().ok()).collect();
+        let start = lines
+            .iter()
+            .position(|line| line.text == "$ git branch --delete -- test")
+            .expect("failed deletion command");
+        let end = start
+            + 1
+            + lines[start + 1..]
+                .iter()
+                .take_while(|line| !line.is_command)
+                .count();
+        assert!(end > start + 1);
+        assert!(lines.iter().enumerate().all(|(index, line)| {
+            line.failure.as_ref().is_some_and(CommandFailure::is_failed)
+                == (start..end).contains(&index)
+        }));
+        let history: Value =
+            serde_json::from_slice(&fs::read(location.history_path.get().unwrap())?)?;
+        assert_eq!(
+            history["actions_history"],
+            json!([
+                { "action": "remove_branches", "failed": true, "log_lines": [{"start": start + 1, "end": end}] },
+                { "action": "remove_branches" },
+                { "action": "remove_branches", "failed": true, "failed_reason": "repository_path_error" },
+            ]),
+        );
+        Ok(())
+    }
 
     #[test]
     fn saves_the_temporary_log_at_the_first_action() -> io::Result<()> {

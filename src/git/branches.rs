@@ -9,7 +9,11 @@ use std::{
 
 use tokio::process::Command;
 
-use crate::{command_runner::CommandRunner, config::valid_branch};
+use crate::{
+    command_runner::{CommandRunner, OutputError},
+    config::valid_branch,
+    session_log::{Action, FailureReason},
+};
 
 use super::{
     Error,
@@ -90,31 +94,71 @@ pub async fn read_branches(runner: &CommandRunner, path: &Path) -> Result<Vec<Br
 
 pub async fn remove_branches(
     runner: &CommandRunner,
-    path: &Path,
+    path: Option<&Path>,
     repository: &str,
     names: &[String],
 ) -> bool {
-    if names.is_empty()
-        || !names.iter().all(|name| valid_branch(name))
-        || super::check_worktree(runner, path, repository)
+    let remove = |runner: CommandRunner| async move {
+        let path = path.ok_or(FailureReason::RepositoryPathError)?;
+        if names.is_empty() || !names.iter().all(|name| valid_branch(name)) {
+            return Err(FailureReason::InvalidBranchSelection);
+        }
+        super::check_worktree(&runner, path, repository)
             .await
-            .is_err()
-    {
-        return false;
-    }
+            .map_err(|error| error.failure_reason())?;
+        let output = runner
+            .output_with_error_kind(
+                command()
+                    .current_dir(path)
+                    .env("GIT_NO_LAZY_FETCH", "1")
+                    .args(["branch", "--delete", "--"])
+                    .args(names),
+            )
+            .await
+            .map_err(|error| match error {
+                OutputError::Launch(_) => FailureReason::CommandLaunchFailed,
+                OutputError::Wait(_) => FailureReason::CommandWaitFailed,
+            })?;
+        output
+            .status
+            .success()
+            .then_some(())
+            .ok_or(FailureReason::CommandFailed)
+    };
     runner
-        .output(
-            command()
-                .current_dir(path)
-                .env("GIT_NO_LAZY_FETCH", "1")
-                .args(["branch", "--delete", "--"])
-                .args(names),
-        )
+        .track_action(Action::RemoveBranches, remove, |result| {
+            result.as_ref().err().copied()
+        })
         .await
-        .is_ok_and(|output| output.status.success())
+        .is_ok()
 }
 
 pub async fn remote_branches(
+    runner: &CommandRunner,
+    repository: &str,
+    token: &str,
+    reference: Option<&Path>,
+) -> Result<RemoteRefs, RemoteBranchesError> {
+    runner
+        .track_action(
+            Action::LoadRemoteBranches,
+            |runner| async move { fetch_branches(&runner, repository, token, reference).await },
+            |result| {
+                result.as_ref().err().map(|error| match error {
+                    RemoteBranchesError::Network => FailureReason::RemoteBranchesNetworkError,
+                    RemoteBranchesError::TimedOut(_) => FailureReason::CommandTimedOut,
+                    RemoteBranchesError::AccessDenied => FailureReason::RemoteBranchesAccessDenied,
+                    RemoteBranchesError::Authentication => {
+                        FailureReason::RemoteBranchesAuthenticationFailed
+                    }
+                    RemoteBranchesError::Unavailable => FailureReason::RemoteBranchesUnavailable,
+                })
+            },
+        )
+        .await
+}
+
+async fn fetch_branches(
     runner: &CommandRunner,
     repository: &str,
     token: &str,
@@ -135,7 +179,7 @@ pub async fn remote_branches(
         "--template=",
     ]);
     if let Some(worktree) = reference
-        && let Some(reference) = alternate_for(runner, worktree).await
+        && let Some(reference) = alternate_for(&runner.without_failure_tracking(), worktree).await
     {
         git.arg("--reference-if-able").arg(reference);
     }
@@ -214,9 +258,13 @@ async fn run_ref_lookup(
     has_token: bool,
 ) -> Result<Vec<u8>, RemoteBranchesError> {
     let timeout = Duration::from_secs(15);
+    let runner = runner.trace_command();
     let output = tokio::time::timeout(timeout, runner.output(git))
         .await
-        .map_err(|_| RemoteBranchesError::TimedOut(timeout))?
+        .map_err(|_| {
+            runner.remember_command_failure();
+            RemoteBranchesError::TimedOut(timeout)
+        })?
         .map_err(|_| RemoteBranchesError::Unavailable)?;
     if !output.status.success() {
         return Err(ref_lookup_error(&output.stderr, has_token));

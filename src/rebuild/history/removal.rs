@@ -6,7 +6,8 @@ use tokio::task::spawn_blocking;
 use super::{Build, Session, SystemState, Target, fs, registered_roots, resolve_root, result_link};
 use crate::{
     command_runner::CommandRunner,
-    rebuild::{Error, apply, history_error},
+    rebuild::{Error, action_failure_reason, apply, history_error},
+    session_log::{Action, FailureReason},
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -57,6 +58,21 @@ impl Target {
 }
 
 pub async fn remove(runner: CommandRunner, selected: Vec<Removal>) -> Result<(), Error> {
+    runner
+        .track_action(
+            Action::RemoveBuildHistoryEntries,
+            |runner| remove_selected(runner, selected),
+            |result| match result {
+                Err(Error::TargetUnavailable) => Some(FailureReason::BuildHistorySelectionChanged),
+                Err(Error::History) => Some(FailureReason::BuildHistoryRemovalFailed),
+                Err(Error::AuthorizationFailed) => Some(FailureReason::AuthorizationFailed),
+                _ => action_failure_reason(result),
+            },
+        )
+        .await
+}
+
+async fn remove_selected(runner: CommandRunner, selected: Vec<Removal>) -> Result<(), Error> {
     let (session, selected) = spawn_blocking(move || {
         let session = Session::open().map_err(history_error)?;
         let system = SystemState::read();

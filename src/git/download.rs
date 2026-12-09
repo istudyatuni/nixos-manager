@@ -3,11 +3,7 @@ use std::{io, path::Path};
 use tempfile::{Builder, TempDir};
 use tokio::fs;
 
-use crate::{
-    command_runner::CommandRunner,
-    config::Config,
-    session_log::{Action, FailureReason},
-};
+use crate::{command_runner::CommandRunner, config::Config, session_log::Action};
 
 use super::{
     Error,
@@ -52,23 +48,9 @@ pub async fn download(
     };
     runner
         .track_action(Action::Download, download, |result| {
-            result.as_ref().err().map(download_failure_reason)
+            result.as_ref().err().map(Error::failure_reason)
         })
         .await
-}
-
-fn download_failure_reason(error: &Error) -> FailureReason {
-    match error {
-        Error::Unavailable => FailureReason::CommandNotFound,
-        Error::Path => FailureReason::RepositoryPathError,
-        Error::NotRepository => FailureReason::NotRepository,
-        Error::Origin => FailureReason::InvalidRepositoryOrigin,
-        Error::LocalChanges => FailureReason::RepositoryHasLocalChanges,
-        Error::Revision => FailureReason::RepositoryRevisionMismatch,
-        Error::Inspect(_) | Error::Clone(_) | Error::Fetch(_) | Error::Checkout(_) => {
-            FailureReason::CommandFailed
-        }
-    }
 }
 
 async fn clone(

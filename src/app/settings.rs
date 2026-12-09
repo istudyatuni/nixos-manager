@@ -36,12 +36,8 @@ impl App {
                     let runner = self.commands.clone();
                     return Task::perform(
                         async move {
-                            match path {
-                                Some(path) => {
-                                    git::remove_branches(&runner, &path, &repository, &names).await
-                                }
-                                None => false,
-                            }
+                            git::remove_branches(&runner, path.as_deref(), &repository, &names)
+                                .await
                         },
                         Message::SettingsBranchesRemoved,
                     );

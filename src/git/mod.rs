@@ -4,6 +4,8 @@ mod download;
 mod remote;
 mod worktree;
 
+use crate::session_log::FailureReason;
+
 pub use branches::{
     Branch, RemoteBranchesError, RemoteRefs, branch_names, read_branches, remote_branches,
     remote_head, remove_branches,
@@ -25,4 +27,20 @@ pub enum Error {
     Fetch(String),
     Checkout(String),
     Revision,
+}
+
+impl Error {
+    fn failure_reason(&self) -> FailureReason {
+        match self {
+            Self::Unavailable => FailureReason::CommandNotFound,
+            Self::Path => FailureReason::RepositoryPathError,
+            Self::NotRepository => FailureReason::NotRepository,
+            Self::Origin => FailureReason::InvalidRepositoryOrigin,
+            Self::LocalChanges => FailureReason::RepositoryHasLocalChanges,
+            Self::Revision => FailureReason::RepositoryRevisionMismatch,
+            Self::Inspect(_) | Self::Clone(_) | Self::Fetch(_) | Self::Checkout(_) => {
+                FailureReason::CommandFailed
+            }
+        }
+    }
 }
