@@ -1,4 +1,4 @@
-use std::{fs, io};
+use std::{fs, io, sync::Arc};
 
 use fluent_bundle::FluentArgs;
 use iced::{
@@ -10,7 +10,7 @@ use super::support::{Labels, boot_with_cache, headless, layout};
 use crate::{
     app::{App, Message},
     command_runner::LogLine,
-    session_log::archive,
+    session_log::{SessionLocation, archive},
     ui::{icon, screens::overview::Message as Overview},
 };
 
@@ -43,8 +43,8 @@ async fn journal_history_opens_from_the_header_and_keeps_live_output() -> io::Re
         )?;
     }
     let mut app = boot_with_cache(Ok(None));
-    let current = path.join("current.json");
-    app.current_session_history = Some(current.clone());
+    let current = Arc::new(SessionLocation::new(path.to_owned()));
+    app.current_session = Some(current.clone());
     let append = |text: &str| {
         Message::CommandLogs(vec![LogLine {
             text: text.into(),

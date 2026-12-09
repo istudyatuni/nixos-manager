@@ -1,9 +1,9 @@
 use std::{
     fs::{self, File},
-    io::{self, BufWriter, Write},
+    io::{self, BufWriter, Seek, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -14,7 +14,7 @@ use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::config::{LogRetention, prepare_json, state_directory};
+use crate::config::{Config, LogRetention, prepare_json, state_directory};
 
 pub mod archive;
 pub mod retention;
@@ -23,7 +23,7 @@ fn directory() -> io::Result<PathBuf> {
     Ok(state_directory()?.join("logs"))
 }
 
-fn remove_session(history_path: &Path) -> io::Result<()> {
+fn remove_session_if(history_path: &Path, should_remove: impl FnOnce() -> bool) -> io::Result<()> {
     let log_path = history_path.with_extension("log");
     let log = fs::symlink_metadata(&log_path).and_then(|metadata| {
         if !metadata.is_file() {
@@ -37,17 +37,22 @@ fn remove_session(history_path: &Path) -> io::Result<()> {
         .map_err(Into::into)
     });
     // Keep the session locked until both files are removed.
-    let _locked_log = match log {
+    let locked_log = match log {
         Ok(log) => {
             flock(&log, FlockOperation::NonBlockingLockExclusive)?;
-            remove_if_present(&log_path)?;
             Some(log)
         }
         // A previous attempt may have removed the log before removing its metadata.
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    remove_if_present(history_path)
+    if should_remove() {
+        if locked_log.is_some() {
+            remove_if_present(&log_path)?;
+        }
+        remove_if_present(history_path)?;
+    }
+    Ok(())
 }
 
 fn remove_if_present(path: &Path) -> io::Result<()> {
@@ -162,12 +167,12 @@ impl CommandLog {
 #[derive(Clone)]
 pub struct LogSender {
     entries: mpsc::Sender<Entry>,
-    history_path: Arc<Path>,
+    location: Arc<SessionLocation>,
 }
 
 impl LogSender {
-    pub fn history_path(&self) -> &Path {
-        &self.history_path
+    pub fn location(&self) -> Arc<SessionLocation> {
+        self.location.clone()
     }
 
     pub async fn line(&self, line: String, command: Option<CommandLog>) {
@@ -202,30 +207,63 @@ impl LogSender {
     }
 }
 
+pub struct SessionLocation {
+    directory: PathBuf,
+    history_path: OnceLock<PathBuf>,
+}
+
+impl SessionLocation {
+    pub fn new(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            history_path: OnceLock::new(),
+        }
+    }
+}
+
 pub struct SessionLog {
     sender: LogSender,
     writer: JoinHandle<()>,
 }
 
 impl SessionLog {
-    pub fn start(retention: LogRetention) -> io::Result<Option<Self>> {
-        if retention == LogRetention::Disabled {
+    pub fn start(config: Option<&Config>) -> io::Result<Option<Self>> {
+        if config.is_some_and(|config| config.log_retention == LogRetention::Disabled) {
             return Ok(None);
         }
-        Self::start_in(&directory()?).map(Some)
+        let temporary_log = config
+            .is_some_and(|config| config.empty_log_retention == LogRetention::Disabled)
+            .then(tempfile::tempfile)
+            .transpose()?;
+        Self::start_in(directory()?, Utc::now(), temporary_log).map(Some)
     }
 
-    fn start_in(directory: &Path) -> io::Result<Self> {
-        let mut files = Files::open(directory, Utc::now())?;
-        let (entries, receiver) = mpsc::channel(1024);
+    fn start_in(
+        directory: PathBuf,
+        datetime: DateTime<Utc>,
+        temporary_log: Option<File>,
+    ) -> io::Result<Self> {
+        let location = Arc::new(SessionLocation::new(directory));
+        let files = temporary_log
+            .is_none()
+            .then(|| Files::open(&location, History::new(datetime), None))
+            .transpose()?;
+        let (entries, mut receiver) = mpsc::channel(1024);
         let sender = LogSender {
             entries,
-            history_path: Arc::from(files.history_path.as_path()),
+            location: location.clone(),
         };
         let writer = thread::Builder::new()
             .name("session-log".into())
             .spawn(move || {
-                if let Err(error) = files.write(receiver) {
+                let files = match temporary_log {
+                    Some(log) => Files::open_on_action(&location, datetime, log, &mut receiver),
+                    None => Ok(files),
+                };
+                if let Err(error) = files.and_then(|files| match files {
+                    Some(mut files) => files.write(receiver),
+                    None => Ok(()),
+                }) {
                     eprintln!("nixos-manager: could not write session log: {error}");
                 }
             })?;
@@ -248,6 +286,26 @@ struct History {
     actions_history: Vec<ActionRecord>,
 }
 
+impl History {
+    fn new(datetime: DateTime<Utc>) -> Self {
+        Self {
+            datetime,
+            actions_history: Vec::new(),
+        }
+    }
+
+    fn record(&mut self, action: Action) -> ActionId {
+        let id = ActionId(self.actions_history.len());
+        self.actions_history.push(ActionRecord {
+            action,
+            failed: false,
+            log_lines: Vec::new(),
+            failed_reason: None,
+        });
+        id
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct ActionRecord {
     action: Action,
@@ -259,30 +317,62 @@ struct ActionRecord {
     failed_reason: Option<FailureReason>,
 }
 
-struct Files {
-    log: BufWriter<File>,
+struct LogOutput {
+    file: BufWriter<File>,
     lines_written: usize,
+}
+
+impl LogOutput {
+    fn write_line(&mut self, line: &str, command: Option<CommandLog>) -> io::Result<()> {
+        writeln!(self.file, "{line}")?;
+        let start = self.lines_written + 1;
+        self.lines_written = start + line.bytes().filter(|&byte| byte == b'\n').count();
+        if let Some(command) = command {
+            command.append(start, self.lines_written);
+        }
+        Ok(())
+    }
+}
+
+struct Files {
+    log: LogOutput,
     history_path: PathBuf,
     history: History,
 }
 
 impl Files {
-    fn open(directory: &Path, datetime: DateTime<Utc>) -> io::Result<Self> {
+    fn open(
+        location: &SessionLocation,
+        history: History,
+        pending: Option<LogOutput>,
+    ) -> io::Result<Self> {
+        let directory = &location.directory;
         fs::create_dir_all(directory)?;
-        let timestamp = datetime
+        let timestamp = history
+            .datetime
             .with_timezone(&Local)
             .format("%Y-%m-%d_%H-%M-%S%.3f");
-        let log = tempfile::Builder::new()
+        let mut log = tempfile::Builder::new()
             .prefix(&format!("{timestamp}-"))
             .suffix(".log")
             .tempfile_in(directory)?;
         // Keep cleanup from deleting this session while its writer is open.
         flock(log.as_file(), FlockOperation::NonBlockingLockExclusive)?;
-        let history_path = log.path().with_extension("json");
-        let history = History {
-            datetime,
-            actions_history: Vec::new(),
+        let lines_written = match pending {
+            Some(pending) => {
+                let mut source = pending.file.into_inner()?;
+                source.rewind()?;
+                io::copy(&mut source, log.as_file_mut())?;
+                pending.lines_written
+            }
+            None => 0,
         };
+        let history_path = log.path().with_extension("json");
+        // Publish the current path before the archive can see the metadata file.
+        location
+            .history_path
+            .set(history_path.clone())
+            .expect("session files opened once");
         prepare_json(directory, &history)?.persist_noclobber(&history_path)?;
         let (log, _) = match log.keep() {
             Ok(log) => log,
@@ -292,32 +382,48 @@ impl Files {
             }
         };
         Ok(Self {
-            log: BufWriter::new(log),
-            lines_written: 0,
+            log: LogOutput {
+                file: BufWriter::new(log),
+                lines_written,
+            },
             history_path,
             history,
         })
     }
 
+    fn open_on_action(
+        location: &SessionLocation,
+        datetime: DateTime<Utc>,
+        temporary_log: File,
+        receiver: &mut mpsc::Receiver<Entry>,
+    ) -> io::Result<Option<Self>> {
+        let mut pending = LogOutput {
+            file: BufWriter::new(temporary_log),
+            lines_written: 0,
+        };
+        while let Some(entry) = receiver.blocking_recv() {
+            match entry {
+                Entry::Line(line, command) => pending.write_line(&line, command)?,
+                Entry::Action(action, started) => {
+                    let mut history = History::new(datetime);
+                    let id = history.record(action);
+                    let files = Self::open(location, history, Some(pending))?;
+                    let _ = started.send(id);
+                    return Ok(Some(files));
+                }
+                Entry::Finish => break,
+                Entry::FailedActions { .. } => {}
+            }
+        }
+        Ok(None)
+    }
+
     fn write(&mut self, mut receiver: mpsc::Receiver<Entry>) -> io::Result<()> {
         while let Some(entry) = receiver.blocking_recv() {
             match entry {
-                Entry::Line(line, command) => {
-                    writeln!(self.log, "{line}")?;
-                    let start = self.lines_written + 1;
-                    self.lines_written = start + line.bytes().filter(|&byte| byte == b'\n').count();
-                    if let Some(command) = command {
-                        command.append(start, self.lines_written);
-                    }
-                }
+                Entry::Line(line, command) => self.log.write_line(&line, command)?,
                 Entry::Action(action, started) => {
-                    let id = ActionId(self.history.actions_history.len());
-                    self.history.actions_history.push(ActionRecord {
-                        action,
-                        failed: false,
-                        log_lines: Vec::new(),
-                        failed_reason: None,
-                    });
+                    let id = self.history.record(action);
                     let _ = started.send(id);
                     self.write_history()?;
                 }
@@ -338,14 +444,14 @@ impl Files {
                 Entry::Finish => break,
             }
             if receiver.is_empty() {
-                self.log.flush()?;
+                self.log.file.flush()?;
             }
         }
-        self.log.flush()
+        self.log.file.flush()
     }
 
     fn write_history(&mut self) -> io::Result<()> {
-        self.log.flush()?;
+        self.log.file.flush()?;
         let directory = self.history_path.parent().expect("session log directory");
         prepare_json(directory, &self.history)?.persist(&self.history_path)?;
         Ok(())
@@ -360,11 +466,67 @@ mod tests {
     use tokio::{process::Command, runtime};
 
     #[test]
+    fn saves_the_temporary_log_at_the_first_action() -> io::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let directory = temporary.path().join("logs");
+        let datetime = "2000-01-01T00:00:00Z".parse().unwrap();
+        let runtime = runtime::Builder::new_current_thread().build()?;
+
+        let anonymous_log = || tempfile::tempfile_in(temporary.path());
+        let idle = SessionLog::start_in(directory.clone(), datetime, Some(anonymous_log()?))?;
+        runtime.block_on(idle.sender().line("idle output".into(), None));
+        idle.finish();
+        assert!(temporary.path().read_dir()?.next().is_none());
+
+        let active = SessionLog::start_in(directory.clone(), datetime, Some(anonymous_log()?))?;
+        let sender = active.sender();
+        let location = sender.location();
+        runtime.block_on(async {
+            sender
+                .line("startup output\nrepository status".into(), None)
+                .await;
+            let command = CommandLog::default();
+            sender.line("$ check".into(), Some(command.clone())).await;
+            assert!(!directory.exists());
+            assert!(archive::list(Some(&location))?.is_empty());
+
+            let id = sender.start_action(Action::Build).await.unwrap();
+            sender.line("error".into(), Some(command.clone())).await;
+            sender
+                .fail_actions(vec![id], Some(command), FailureReason::CommandFailed)
+                .await;
+            assert!(location.history_path.get().unwrap().is_file());
+            assert!(archive::list(Some(&location))?.is_empty());
+            Ok::<(), io::Error>(())
+        })?;
+        active.finish();
+
+        let history_path = location.history_path.get().unwrap();
+        assert_eq!(
+            fs::read_to_string(history_path.with_extension("log"))?,
+            "startup output\nrepository status\n$ check\nerror\n",
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(history_path)?)?,
+            json!({
+                "datetime": datetime,
+                "actions_history": [{
+                    "action": "build",
+                    "failed": true,
+                    "log_lines": [{"start": 3, "end": 4}]
+                }]
+            }),
+        );
+        Ok(())
+    }
+
+    #[test]
     fn keeps_redacted_logs_and_ordered_actions_when_the_journal_closes() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path();
-        let first = SessionLog::start_in(path)?;
-        let second = SessionLog::start_in(path)?;
+        let datetime = "2000-01-01T00:00:00Z".parse().unwrap();
+        let first = SessionLog::start_in(path.to_owned(), datetime, None)?;
+        let second = SessionLog::start_in(path.to_owned(), datetime, None)?;
         let (sender, mut journal) = mpsc::channel(16);
         let runner = CommandRunner::new(sender)
             .with_session_log(Some(first.sender()))

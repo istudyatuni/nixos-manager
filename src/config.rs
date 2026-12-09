@@ -25,12 +25,17 @@ pub const UI_SCALES: [u16; 6] = [75, 90, DEFAULT_UI_SCALE, 110, 125, 150];
 #[serde(rename_all = "snake_case")]
 pub enum LogRetention {
     Disabled,
+    Day,
     Week,
     #[default]
     Month,
     Year,
     Forever,
     Custom(NonZeroU32),
+}
+
+pub const fn default_empty_log_retention() -> LogRetention {
+    LogRetention::Day
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -69,6 +74,8 @@ pub struct Config {
     pub log_line_limit: NonZeroUsize,
     #[serde(default)]
     pub log_retention: LogRetention,
+    #[serde(default = "default_empty_log_retention")]
+    pub empty_log_retention: LogRetention,
     #[serde(default)]
     pub notification_threshold: NotificationThreshold,
     pub repository: String,
@@ -87,6 +94,7 @@ impl Default for Config {
             ui_scale: DEFAULT_UI_SCALE,
             log_line_limit: DEFAULT_LOG_LINE_LIMIT,
             log_retention: LogRetention::default(),
+            empty_log_retention: default_empty_log_retention(),
             notification_threshold: NotificationThreshold::default(),
             repository: String::new(),
             token: String::new(),

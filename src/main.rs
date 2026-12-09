@@ -26,12 +26,7 @@ fn main() -> iced::Result {
     }
 
     let config = config::load();
-    let retention = config
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .map_or_else(config::LogRetention::default, |config| config.log_retention);
-    let session_log = match SessionLog::start(retention) {
+    let session_log = match SessionLog::start(config.as_ref().ok().and_then(Option::as_ref)) {
         Ok(log) => log,
         Err(error) => {
             eprintln!("nixos-manager: could not open session log: {error}");

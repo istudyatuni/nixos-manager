@@ -31,6 +31,7 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
     .unwrap();
     assert_eq!(config.log_line_limit.get(), 10_000);
     assert_eq!(config.log_retention, LogRetention::Month);
+    assert_eq!(config.empty_log_retention, LogRetention::Day);
     assert_eq!(
         config.notification_threshold,
         NotificationThreshold::TenMinutes
@@ -59,6 +60,10 @@ async fn saved_log_limit_applies_to_the_current_journal_and_survives_clearing_it
     assert!(labels.bounds("Interface").y < labels.bounds("Logs").y);
     assert!(labels.contains("Log line limit"));
     assert!(labels.contains("Keep logs for"));
+    let empty_retention = labels.bounds("Keep empty logs for");
+    let hint = labels.bounds("Applies to sessions without actions");
+    assert!(labels.bounds("Keep logs for").y < empty_retention.y);
+    assert!(empty_retention.y + empty_retention.height <= hint.y);
     assert!(!labels.contains("Number of days"));
     assert!(!labels.contains("GitHub repository URL"));
     assert!(labels.bounds("Logs").y < labels.bounds("Notifications").y);

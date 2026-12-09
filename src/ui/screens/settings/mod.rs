@@ -38,8 +38,8 @@ pub enum Message {
     LanguageChanged(LanguagePreference),
     ScaleChanged(u16),
     LogLineLimitChanged(String),
-    LogRetentionChanged(LogRetention),
-    LogRetentionDaysChanged(String),
+    LogRetentionChanged(LogKind, LogRetention),
+    LogRetentionDaysChanged(LogKind, String),
     NotificationThresholdChanged(NotificationThreshold),
     NotificationMinutesChanged(String),
     RepositoryChanged(String),
@@ -114,12 +114,19 @@ pub enum Section {
     Repository,
 }
 
+#[derive(Clone, Copy)]
+pub enum LogKind {
+    Regular,
+    Empty,
+}
+
 pub struct State {
     section: Section,
     original: Box<Config>,
     draft: Config,
     log_line_limit_input: String,
     log_retention_days_input: String,
+    empty_log_retention_days_input: String,
     notification_minutes_input: String,
     error: Option<SaveError>,
     saving: bool,
@@ -160,11 +167,8 @@ impl State {
             branch_invalid: false,
             show_access_errors: false,
             log_line_limit_input: draft.log_line_limit.to_string(),
-            log_retention_days_input: match draft.log_retention {
-                LogRetention::Custom(days) => days,
-                _ => DEFAULT_CUSTOM_LOG_RETENTION_DAYS,
-            }
-            .to_string(),
+            log_retention_days_input: custom_retention_input(draft.log_retention),
+            empty_log_retention_days_input: custom_retention_input(draft.empty_log_retention),
             notification_minutes_input: match draft.notification_threshold {
                 NotificationThreshold::Custom(minutes) => minutes,
                 _ => DEFAULT_CUSTOM_NOTIFICATION_MINUTES,
@@ -205,7 +209,7 @@ impl State {
     fn has_changes(&self) -> bool {
         self.draft != *self.original
             || self.log_line_limit_invalid()
-            || self.log_retention_days_invalid()
+            || self.log_retention_invalid()
             || self.notification_minutes_invalid()
     }
 
@@ -213,13 +217,21 @@ impl State {
         parse_log_line_limit(&self.log_line_limit_input).is_none()
     }
 
-    fn log_retention_days(&self) -> Option<NonZeroU32> {
-        self.log_retention_days_input.parse().ok()
+    fn log_retention(&self, kind: LogKind) -> (LogRetention, &str) {
+        match kind {
+            LogKind::Regular => (self.draft.log_retention, &self.log_retention_days_input),
+            LogKind::Empty => (
+                self.draft.empty_log_retention,
+                &self.empty_log_retention_days_input,
+            ),
+        }
     }
 
-    fn log_retention_days_invalid(&self) -> bool {
-        matches!(self.draft.log_retention, LogRetention::Custom(_))
-            && self.log_retention_days().is_none()
+    fn log_retention_invalid(&self) -> bool {
+        [LogKind::Regular, LogKind::Empty].into_iter().any(|kind| {
+            let (retention, input) = self.log_retention(kind);
+            matches!(retention, LogRetention::Custom(_)) && input.parse::<NonZeroU32>().is_err()
+        })
     }
 
     fn notification_minutes(&self) -> Option<NonZeroU32> {
@@ -238,7 +250,7 @@ impl State {
             && !self.saving
             && self.draft != *self.original
             && !self.log_line_limit_invalid()
-            && !self.log_retention_days_invalid()
+            && !self.log_retention_invalid()
             && !self.notification_minutes_invalid()
     }
 
@@ -560,12 +572,25 @@ impl State {
                 }
                 self.log_line_limit_input = value;
             }
-            Message::LogRetentionChanged(retention) => self.draft.log_retention = retention,
-            Message::LogRetentionDaysChanged(value) => {
-                self.log_retention_days_input = value;
-                if let Some(days) = self.log_retention_days() {
-                    self.draft.log_retention = LogRetention::Custom(days);
+            Message::LogRetentionChanged(kind, retention) => match kind {
+                LogKind::Regular => self.draft.log_retention = retention,
+                LogKind::Empty => self.draft.empty_log_retention = retention,
+            },
+            Message::LogRetentionDaysChanged(kind, value) => {
+                let (retention, input) = match kind {
+                    LogKind::Regular => (
+                        &mut self.draft.log_retention,
+                        &mut self.log_retention_days_input,
+                    ),
+                    LogKind::Empty => (
+                        &mut self.draft.empty_log_retention,
+                        &mut self.empty_log_retention_days_input,
+                    ),
+                };
+                if let Ok(days) = value.parse() {
+                    *retention = LogRetention::Custom(days);
                 }
+                *input = value;
             }
             Message::NotificationThresholdChanged(value) => {
                 self.draft.notification_threshold = value
@@ -892,6 +917,14 @@ fn same_repository(first: &str, second: &str) -> bool {
     first.eq_ignore_ascii_case(second)
 }
 
+fn custom_retention_input(retention: LogRetention) -> String {
+    match retention {
+        LogRetention::Custom(days) => days,
+        _ => DEFAULT_CUSTOM_LOG_RETENTION_DAYS,
+    }
+    .to_string()
+}
+
 fn parse_log_line_limit(input: &str) -> Option<NonZeroUsize> {
     input
         .trim()
@@ -949,31 +982,35 @@ mod tests {
 
     #[test]
     fn custom_log_retention_requires_a_positive_number_of_days() {
-        let mut state = State::new(Section::General, None, None, false);
-        assert_eq!(state.draft.log_retention, LogRetention::Month);
-        assert_eq!(state.log_retention_days_input, "30");
-        let days = state.log_retention_days().unwrap();
-        state.update(
-            Message::LogRetentionChanged(LogRetention::Custom(days)),
-            true,
-        );
-        assert!(state.can_save(true));
-        for value in ["", "0", "7x", "-1", "4294967296"] {
-            state.update(Message::LogRetentionDaysChanged(value.into()), true);
-            assert!(!state.can_dismiss_from_backdrop());
-            assert!(matches!(state.update(Message::Save, true), Action::None));
+        for (kind, key, default) in [
+            (LogKind::Regular, "log_retention", LogRetention::Month),
+            (LogKind::Empty, "empty_log_retention", LogRetention::Day),
+        ] {
+            let mut state = State::new(Section::General, None, None, false);
+            assert_eq!(state.log_retention(kind), (default, "30"));
+            let days = state.log_retention(kind).1.parse().unwrap();
+            state.update(
+                Message::LogRetentionChanged(kind, LogRetention::Custom(days)),
+                true,
+            );
+            assert!(state.can_save(true));
+            for value in ["", "0", "7x", "-1", "4294967296"] {
+                state.update(Message::LogRetentionDaysChanged(kind, value.into()), true);
+                assert!(!state.can_dismiss_from_backdrop());
+                assert!(matches!(state.update(Message::Save, true), Action::None));
+            }
+            state.update(Message::LogRetentionDaysChanged(kind, "12".into()), true);
+            let Action::Save(config) = state.update(Message::Save, true) else {
+                panic!("expected custom retention to be saved");
+            };
+            assert_eq!(
+                serde_json::to_value(&config).unwrap()[key],
+                serde_json::json!({"custom": 12}),
+            );
+            let state = State::new(Section::General, Some(&config), None, false);
+            assert_eq!(state.log_retention(kind).1, "12");
+            assert!(!state.can_save(true));
         }
-        state.update(Message::LogRetentionDaysChanged("12".into()), true);
-        let Action::Save(config) = state.update(Message::Save, true) else {
-            panic!("expected custom retention to be saved");
-        };
-        assert_eq!(
-            serde_json::to_value(&config).unwrap()["log_retention"],
-            serde_json::json!({"custom": 12}),
-        );
-        let state = State::new(Section::General, Some(&config), None, false);
-        assert_eq!(state.log_retention_days_input, "12");
-        assert!(!state.can_save(true));
     }
 
     #[test]

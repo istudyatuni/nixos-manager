@@ -14,11 +14,11 @@ use tokio::sync::mpsc;
 use crate::{
     attic,
     command_runner::{CommandRunner, LogLine},
-    config::{Config, DEFAULT_UI_SCALE, LoadError, SaveError},
+    config::{Config, DEFAULT_UI_SCALE, LoadError, SaveError, default_empty_log_retention},
     git,
     i18n::I18n,
     rebuild::{self, history::Snapshot},
-    session_log::{LogSender, archive, retention},
+    session_log::{LogSender, SessionLocation, archive, retention},
     store_clean::{DiskUsage, Operation, Outcome},
     ui::{
         screens::{
@@ -69,7 +69,7 @@ pub struct App {
     pending_close: Option<window::Id>,
     operation_timer: Option<(notifications::TimedOperation, Instant)>,
     overview: overview::State,
-    current_session_history: Option<PathBuf>,
+    current_session: Option<Arc<SessionLocation>>,
     commands: CommandRunner,
     checking_repository: bool,
     repository_generation: u64,
@@ -152,7 +152,7 @@ impl App {
             pending_close: None,
             operation_timer: None,
             overview: overview::State::default(),
-            current_session_history: log.as_ref().map(|log| log.history_path().to_owned()),
+            current_session: log.as_ref().map(LogSender::location),
             commands: CommandRunner::new(journal).with_session_log(log),
             checking_repository: false,
             repository_generation: 0,
@@ -163,14 +163,16 @@ impl App {
         let cleanup = config.as_ref().map_or_else(
             |_| Task::none(),
             |config| {
-                let retention = config
-                    .as_ref()
-                    .map_or_else(Default::default, |config| config.log_retention);
+                let (retention, empty_retention) = config.as_ref().map_or_else(
+                    || (Default::default(), default_empty_log_retention()),
+                    |config| (config.log_retention, config.empty_log_retention),
+                );
                 Task::future(async move {
-                    if let Err(error) =
-                        tokio::task::spawn_blocking(move || retention::clean(retention))
-                            .await
-                            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+                    if let Err(error) = tokio::task::spawn_blocking(move || {
+                        retention::clean(retention, empty_retention)
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(std::io::Error::other(error)))
                     {
                         eprintln!("nixos-manager: could not clean up session logs: {error}");
                     }

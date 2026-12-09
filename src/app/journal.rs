@@ -8,7 +8,7 @@ impl App {
         self.settings_menu_open = false;
         self.overview.actions_menu_open = false;
         let request = self.overview.journal_history.open_menu();
-        let current = self.current_session_history.clone();
+        let current = self.current_session.clone();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || archive::list(current.as_deref()).ok())

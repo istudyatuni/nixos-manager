@@ -16,7 +16,7 @@ use crate::{
 };
 
 use super::{
-    DEFAULT_CUSTOM_LOG_RETENTION_DAYS, DEFAULT_CUSTOM_NOTIFICATION_MINUTES, Message, State,
+    DEFAULT_CUSTOM_LOG_RETENTION_DAYS, DEFAULT_CUSTOM_NOTIFICATION_MINUTES, LogKind, Message, State,
 };
 
 impl State {
@@ -39,12 +39,6 @@ impl State {
             .invalid(log_line_limit_invalid)
             .on_input_maybe(editing.then_some(Message::LogLineLimitChanged))
             .on_submit_maybe(submit.clone());
-        let retention = self.draft.log_retention;
-        let custom_days = self
-            .log_retention_days()
-            .unwrap_or(DEFAULT_CUSTOM_LOG_RETENTION_DAYS);
-        let custom = matches!(retention, LogRetention::Custom(_));
-        let retention_days_invalid = self.log_retention_days_invalid();
         let logs = column![
             text(i18n.text("settings-logs-section")).size(18),
             row![
@@ -62,29 +56,83 @@ impl State {
                 .size(13)
                 .color(colors::DANGER)
         }))
-        .push(retention_field(i18n, retention, custom_days, editing))
-        .push(custom.then(|| {
-            let days = text_input("", &self.log_retention_days_input)
-                .width(176)
-                .digits_only()
-                .invalid(retention_days_invalid)
-                .on_input_maybe(editing.then_some(Message::LogRetentionDaysChanged))
-                .on_submit_maybe(submit.clone());
-            row![
-                text(i18n.text("settings-log-retention-days")).size(14),
-                space().width(Fill),
-                Element::from(days),
-            ]
-            .align_y(Center)
-            .spacing(spacing::LG)
-        }))
-        .push(retention_days_invalid.then(|| {
-            text(i18n.text("settings-log-retention-days-invalid"))
-                .size(13)
-                .color(colors::DANGER)
-        }))
+        .push(self.retention_field(i18n, LogKind::Regular, editing, submit.clone()))
+        .push(self.retention_field(i18n, LogKind::Empty, editing, submit.clone()))
         .spacing(spacing::LG);
         column![interface, logs, self.notifications(i18n, editing, submit)].spacing(spacing::XL)
+    }
+
+    fn retention_field<'a>(
+        &'a self,
+        i18n: &'a I18n,
+        kind: LogKind,
+        editing: bool,
+        submit: Option<Message>,
+    ) -> Column<'a, Message> {
+        use LogRetention::{Custom, Day, Disabled, Forever, Month, Week, Year};
+
+        let (selected, input) = self.log_retention(kind);
+        let days = input.parse::<NonZeroU32>().ok();
+        let custom = match selected {
+            Custom(_) => selected,
+            _ => Custom(days.unwrap_or(DEFAULT_CUSTOM_LOG_RETENTION_DAYS)),
+        };
+        let invalid = matches!(selected, Custom(_)) && days.is_none();
+        let options = [
+            (Disabled, "settings-log-retention-disabled"),
+            (Day, "settings-log-retention-day"),
+            (Week, "settings-log-retention-week"),
+            (Month, "settings-log-retention-month"),
+            (Year, "settings-log-retention-year"),
+            (Forever, "settings-log-retention-forever"),
+            (custom, "settings-log-retention-custom"),
+        ]
+        .into_iter()
+        .map(|(value, key)| SelectOption {
+            value,
+            label: i18n.text(key),
+        })
+        .collect();
+        let label = match kind {
+            LogKind::Regular => "settings-log-retention",
+            LogKind::Empty => "settings-empty-log-retention",
+        };
+        let selector = select_field(i18n.text(label), options, selected, editing, move |value| {
+            Message::LogRetentionChanged(kind, value)
+        });
+        let field = column![selector]
+            .push(matches!(kind, LogKind::Empty).then(|| {
+                text(i18n.text("settings-empty-log-retention-hint"))
+                    .size(13)
+                    .color(colors::TEXT_MUTED)
+                    .wrapping(text::Wrapping::WordOrGlyph)
+            }))
+            .spacing(spacing::SM);
+        column![field]
+            .push(matches!(selected, Custom(_)).then(|| {
+                let days = text_input("", input)
+                    .width(176)
+                    .digits_only()
+                    .invalid(invalid)
+                    .on_input_maybe(
+                        editing
+                            .then_some(move |value| Message::LogRetentionDaysChanged(kind, value)),
+                    )
+                    .on_submit_maybe(submit);
+                row![
+                    text(i18n.text("settings-log-retention-days")).size(14),
+                    space().width(Fill),
+                    Element::from(days),
+                ]
+                .align_y(Center)
+                .spacing(spacing::LG)
+            }))
+            .push(invalid.then(|| {
+                text(i18n.text("settings-log-retention-days-invalid"))
+                    .size(13)
+                    .color(colors::DANGER)
+            }))
+            .spacing(spacing::LG)
     }
 
     fn notifications<'a>(
@@ -186,39 +234,6 @@ fn scale_field(i18n: &I18n, selected: u16, editing: bool) -> Row<'_, Message> {
         selected,
         editing,
         Message::ScaleChanged,
-    )
-}
-
-fn retention_field(
-    i18n: &I18n,
-    selected: LogRetention,
-    custom_days: NonZeroU32,
-    editing: bool,
-) -> Row<'_, Message> {
-    let custom = match selected {
-        LogRetention::Custom(_) => selected,
-        _ => LogRetention::Custom(custom_days),
-    };
-    let options = [
-        (LogRetention::Disabled, "settings-log-retention-disabled"),
-        (LogRetention::Week, "settings-log-retention-week"),
-        (LogRetention::Month, "settings-log-retention-month"),
-        (LogRetention::Year, "settings-log-retention-year"),
-        (LogRetention::Forever, "settings-log-retention-forever"),
-        (custom, "settings-log-retention-custom"),
-    ]
-    .into_iter()
-    .map(|(value, key)| SelectOption {
-        value,
-        label: i18n.text(key),
-    })
-    .collect();
-    select_field(
-        i18n.text("settings-log-retention"),
-        options,
-        selected,
-        editing,
-        Message::LogRetentionChanged,
     )
 }
 

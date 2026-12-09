@@ -6,7 +6,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 
-use super::{CommandFailure, History, directory, remove_session};
+use super::{CommandFailure, History, SessionLocation, directory, remove_session_if};
 use crate::{
     command_runner::{COMMAND_PROMPT, LogLine},
     config::read_json,
@@ -20,10 +20,8 @@ pub struct Session {
     pub errors: usize,
 }
 
-pub fn list(current: Option<&Path>) -> io::Result<Vec<Session>> {
-    let directory = current
-        .and_then(Path::parent)
-        .map_or_else(directory, |path| Ok(path.to_owned()))?;
+pub fn list(current: Option<&SessionLocation>) -> io::Result<Vec<Session>> {
+    let directory = current.map_or_else(directory, |location| Ok(location.directory.clone()))?;
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -33,7 +31,7 @@ pub fn list(current: Option<&Path>) -> io::Result<Vec<Session>> {
     for entry in entries {
         let entry = entry?;
         let history_path = entry.path();
-        if current == Some(history_path.as_path())
+        if current.and_then(|location| location.history_path.get()) == Some(&history_path)
             || history_path.extension().is_none_or(|ext| ext != "json")
             || !entry.file_type().is_ok_and(|kind| kind.is_file())
             || !is_log_file(&history_path.with_extension("log"))
@@ -67,7 +65,7 @@ impl Session {
     }
 
     pub fn remove(&self) -> io::Result<()> {
-        remove_session(&self.history_path)
+        remove_session_if(&self.history_path, || true)
     }
 
     pub fn read(&self) -> io::Result<Vec<LogLine>> {
@@ -114,15 +112,17 @@ fn is_log_file(path: &Path) -> bool {
 mod tests {
     use rustix::fs::{FlockOperation, flock};
 
-    use super::*;
+    use super::{super::Files, *};
 
     #[test]
     fn removes_only_the_requested_unlocked_session() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let datetime = "2000-01-01T00:00:00Z".parse().unwrap();
-        let current = super::super::Files::open(directory.path(), datetime)?;
-        let archived = super::super::Files::open(directory.path(), datetime)?;
-        let sessions = list(Some(&current.history_path))?;
+        let current_location = SessionLocation::new(directory.path().to_owned());
+        let archive_location = SessionLocation::new(directory.path().to_owned());
+        let current = Files::open(&current_location, History::new(datetime), None)?;
+        let archived = Files::open(&archive_location, History::new(datetime), None)?;
+        let sessions = list(Some(&current_location))?;
         let [session] = sessions.as_slice() else {
             panic!("expected one archived session");
         };
@@ -136,7 +136,7 @@ mod tests {
         assert!(history_path.is_file());
         assert!(log_path.is_file());
 
-        flock(archived.log.get_ref(), FlockOperation::Unlock)?;
+        flock(archived.log.file.get_ref(), FlockOperation::Unlock)?;
         drop(archived);
         session.remove()?;
         session.remove()?;
@@ -144,7 +144,7 @@ mod tests {
         assert!(!history_path.exists());
         assert!(current.history_path.is_file());
         assert!(current.history_path.with_extension("log").is_file());
-        assert!(list(Some(&current.history_path))?.is_empty());
+        assert!(list(Some(&current_location))?.is_empty());
         Ok(())
     }
 
@@ -175,7 +175,12 @@ mod tests {
         }"#,
         )?;
 
-        let sessions = list(Some(&path.join("current.json")))?;
+        let location = SessionLocation::new(path.to_owned());
+        location
+            .history_path
+            .set(path.join("current.json"))
+            .unwrap();
+        let sessions = list(Some(&location))?;
         let [new, old] = &sessions[..] else {
             panic!("expected two complete logs");
         };
