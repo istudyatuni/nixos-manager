@@ -3,12 +3,16 @@ use std::{collections::VecDeque, num::NonZeroUsize, ops::Range};
 use iced::{
     Font, Pixels, Point, Rectangle, Renderer, Size,
     advanced::{
-        graphics::text::{Paragraph, cosmic_text::Cursor},
+        graphics::text::{
+            Paragraph,
+            cosmic_text::{Affinity, Cursor},
+        },
         renderer::{self, Renderer as _},
         text::{self, Paragraph as _, Renderer as _},
     },
     alignment,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     command_runner::{COMMAND_PROMPT, LogLine},
@@ -48,6 +52,12 @@ struct Line {
 struct Position {
     line: usize,
     byte: usize,
+}
+
+pub(super) enum Select {
+    Start,
+    Extend,
+    Word,
 }
 
 impl Log {
@@ -190,29 +200,53 @@ impl Log {
         bounds: Rectangle,
         viewport: Rectangle,
         point: Point,
-        extend: bool,
+        select: Select,
     ) {
         let Some(visible) = bounds.intersection(&viewport) else {
             return;
         };
         let y = point.y.clamp(visible.y, visible.y + visible.height) - bounds.y;
         let index = self.line_at(y);
-        let line = &self.lines[index];
+        let Some(line) = self.lines.get(index) else {
+            return;
+        };
         let paragraph = line.paragraph.as_ref().expect("laid-out log");
         let local_y = y - (line.top - self.top()) as f32;
-        let byte = paragraph
+        let cursor = paragraph
             .buffer()
-            .hit((point.x - bounds.x).max(0.0), local_y)
-            .map_or(line.text.len(), |cursor| cursor.index);
+            .hit((point.x - bounds.x).max(0.0), local_y);
+        let byte = cursor.map_or(line.text.len(), |cursor| cursor.index);
         let end = Position {
             line: self.first + index,
             byte: line.text.floor_char_boundary(byte),
         };
-        let anchor = match self.selection {
-            Some((anchor, _)) if extend => anchor,
-            _ => end,
-        };
-        self.selection = Some((anchor, end));
+        self.selection = Some(match select {
+            Select::Start => (end, end),
+            Select::Extend => (self.selection.map_or(end, |(anchor, _)| anchor), end),
+            Select::Word => {
+                // a cursor after the glyph belongs to the word before that boundary
+                let byte = if cursor.is_some_and(|cursor| cursor.affinity == Affinity::Before) {
+                    end.byte.saturating_sub(1)
+                } else {
+                    end.byte
+                };
+                if let Some((start, word)) = line
+                    .text
+                    .unicode_word_indices()
+                    .find(|&(start, word)| (start..start + word.len()).contains(&byte))
+                {
+                    (
+                        Position { byte: start, ..end },
+                        Position {
+                            byte: start + word.len(),
+                            ..end
+                        },
+                    )
+                } else {
+                    (end, end)
+                }
+            }
+        });
     }
 
     pub(super) fn copy_selection(&self) -> Option<String> {

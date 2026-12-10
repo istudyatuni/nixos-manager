@@ -16,7 +16,7 @@ mod log;
 mod scroll;
 mod search;
 
-use log::Log;
+use log::{Log, Select};
 
 pub struct Output {
     log: RefCell<Log>,
@@ -104,7 +104,8 @@ impl Output {
 #[derive(Default)]
 struct Interaction {
     focused: bool,
-    dragging: bool,
+    pressed: bool,
+    last_click: Option<mouse::Click>,
 }
 
 impl Focusable for Interaction {
@@ -211,27 +212,38 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
                     }
                     return;
                 };
+                let click = mouse::Click::new(point, mouse::Button::Left, state.last_click);
+                let select = if click.kind() == mouse::click::Kind::Double {
+                    Select::Word
+                } else {
+                    Select::Start
+                };
                 state.focused = true;
-                state.dragging = true;
+                state.pressed = true;
+                state.last_click = Some(click);
                 self.output
                     .log
                     .borrow_mut()
-                    .select_at(bounds, *viewport, point, false);
+                    .select_at(bounds, *viewport, point, select);
             }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging => {
+            Event::Mouse(mouse::Event::CursorMoved { .. })
+                if state.pressed
+                    && state
+                        .last_click
+                        .is_some_and(|click| click.kind() != mouse::click::Kind::Double) =>
+            {
                 let Some(point) = cursor.land().position() else {
                     return;
                 };
                 self.output
                     .log
                     .borrow_mut()
-                    .select_at(bounds, *viewport, point, true);
+                    .select_at(bounds, *viewport, point, Select::Extend);
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if state.dragging {
+                if std::mem::take(&mut state.pressed) {
                     copy_primary(&self.output.log.borrow(), clipboard);
                 }
-                state.dragging = false;
                 return;
             }
             Event::Keyboard(keyboard::Event::KeyPressed {
@@ -305,6 +317,47 @@ mod tests {
             assert_eq!(kind, clipboard::Kind::Primary);
             self.0 = Some(contents);
         }
+    }
+
+    #[tokio::test]
+    async fn double_click_selects_the_log_word_and_copies_it_to_primary() {
+        let renderer = <Renderer as Headless>::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+            .await
+            .expect("software renderer");
+        let output = Output::from_archive(vec![LogLine {
+            text: "$ проверка: detail".into(),
+            is_command: true,
+            failure: None,
+        }]);
+        let mut view = output.view();
+        let widget = view.as_widget_mut();
+        let mut tree = Tree::new(&*widget);
+        let size = Size::new(400.0, 100.0);
+        let node = widget.layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, size));
+        let point = Point::new(spacing::MD + 32.0, spacing::MD + 4.0);
+        let moved = Point::new(point.x + 1.0, point.y);
+        let mut clipboard = PrimaryClipboard::default();
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+        for (event, position) in [
+            (press, point),
+            (release, point),
+            (press, point),
+            (mouse::Event::CursorMoved { position: moved }, moved),
+            (release, moved),
+        ] {
+            widget.update(
+                &mut tree,
+                &Event::Mouse(event),
+                Layout::new(&node),
+                mouse::Cursor::Available(position),
+                &renderer,
+                &mut clipboard,
+                &mut Shell::new(&mut Vec::new()),
+                &Rectangle::with_size(size),
+            );
+        }
+        assert_eq!(clipboard.0.as_deref(), Some("проверка"));
     }
 
     #[tokio::test]
