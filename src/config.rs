@@ -9,6 +9,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
 use tempfile::NamedTempFile;
 use url::{ParseError, Url};
 
@@ -103,6 +104,8 @@ pub struct Config {
     pub branch: String,
     #[serde(default)]
     pub flake_directory: PathBuf,
+    #[serde(flatten)]
+    pub(crate) extra: Map<String, Value>,
 }
 
 impl Default for Config {
@@ -119,6 +122,7 @@ impl Default for Config {
             path: DEFAULT_REPO_PATH.into(),
             branch: String::new(),
             flake_directory: PathBuf::new(),
+            extra: Map::new(),
         }
     }
 }
@@ -355,6 +359,33 @@ pub fn valid_branch(branch: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_preserves_unknown_fields_when_saving() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let file = directory.path().join("config.json");
+        let future_option = serde_json::json!({"values": ["new", 42, true, null]});
+        let original = serde_json::json!({
+            "repository": "",
+            "path": "/test/repository",
+            "branch": "",
+            "ui_scale": 100,
+            "future_option": future_option,
+            "another_option": null,
+        });
+        fs::write(&file, original.to_string())?;
+
+        let mut config = read_json::<Config>(&file)?.unwrap();
+        config.ui_scale = 125;
+        config.validate(Path::new("/test"), false).unwrap();
+        prepare_json(directory.path(), &config)?.persist(&file)?;
+
+        let saved = read_json::<Value>(&file)?.unwrap();
+        assert_eq!(saved["ui_scale"], 125);
+        assert_eq!(saved["future_option"], future_option);
+        assert_eq!(saved.get("another_option"), Some(&Value::Null));
+        Ok(())
+    }
 
     #[test]
     fn notifications_use_the_configured_duration_threshold() {

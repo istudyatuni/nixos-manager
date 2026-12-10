@@ -165,6 +165,7 @@ fn journal_collapses_after_successful_cache_connection() {
             cache_expiration: expiration,
             server_url: "https://cache.example.org/".into(),
             server_name: attic::DEFAULT_SERVER_NAME.into(),
+            extra: Default::default(),
         }),
     ] {
         assert_eq!(

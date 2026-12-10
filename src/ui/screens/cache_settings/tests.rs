@@ -13,6 +13,7 @@ fn saved_cache() -> Metadata {
         server_name: "private".to_owned(),
         cache_name: "main".to_owned(),
         cache_expiration: fixed_time(),
+        extra: Default::default(),
     }
 }
 

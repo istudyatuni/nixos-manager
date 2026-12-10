@@ -165,6 +165,7 @@ fn checks_expiration_boundaries_with_fixed_time() {
             server_url: "https://cache.example.org/".into(),
             cache_name: "main".into(),
             cache_expiration: DateTime::from_timestamp(NOW + offset, 0).unwrap(),
+            extra: Default::default(),
         };
         assert_eq!(metadata.warning(fixed_time()), expected);
     }
@@ -312,6 +313,7 @@ impl Fixture {
             cache_expiration: fixed_time(),
             server_name: "private".into(),
             server_url: "https://cache.example.org/".into(),
+            extra: Default::default(),
         };
         config::prepare_json(&self.metadata_directory, &old)
             .unwrap()
@@ -400,6 +402,11 @@ async fn connects_renews_switches_and_forgets_a_cache() {
     assert!(fs::read_to_string(&netrc).unwrap().contains(&token));
     assert!(fs::read_to_string(&nix_conf).unwrap().ends_with("/main\n"));
 
+    let future_option = json!({"enabled": true, "priority": 2});
+    let mut previous: Value = serde_json::from_str(&json).unwrap();
+    previous["future_option"] = future_option.clone();
+    fs::write(&metadata_file, previous.to_string()).unwrap();
+
     let renewed = jwt(
         NOW + 86_401,
         json!({ "main": { "r": 1 }, "next": { "r": 1 } }),
@@ -410,6 +417,8 @@ async fn connects_renews_switches_and_forgets_a_cache() {
 
     let (result, _) = fixture.run("success", &renewed, "next", TEST_TIMEOUT).await;
     assert_eq!(result.unwrap().cache_name, "next");
+    let saved = config::read_json::<Value>(&metadata_file).unwrap().unwrap();
+    assert_eq!(saved["future_option"], future_option);
     assert!(fs::read_to_string(&nix_conf).unwrap().ends_with("/next\n"));
     let previous = fixture.files().map(|file| fs::read(file).unwrap());
     forget(Some(fixture.home.path())).unwrap();

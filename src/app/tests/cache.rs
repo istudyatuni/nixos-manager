@@ -22,6 +22,7 @@ async fn cache_settings_show_the_expiration_and_actions_in_order() {
         cache_expiration: "2026-07-07T00:30:45Z".parse().unwrap(),
         server_url: "https://cache.example.org/".into(),
         server_name: "private".into(),
+        extra: Default::default(),
     };
     let mut app = boot_with_cache(Ok(Some(metadata.clone())));
     app.screen = Screen::CacheSettings(Box::new(cache_settings::State::new(Some(&metadata), true)));
@@ -82,6 +83,7 @@ async fn cache_settings_preview_the_expiration_of_a_valid_token() {
         cache_expiration: saved_expiration,
         server_url: "https://cache.example.org/".into(),
         server_name: "private".into(),
+        extra: Default::default(),
     };
     let caches = serde_json::json!({ "main": { "r": 1 } });
     let valid_token = jwt(new_expiration.timestamp(), caches.clone());
@@ -130,6 +132,7 @@ async fn cache_connection_button_explains_when_an_edited_form_needs_a_token() {
         cache_expiration: attic::now(),
         server_url: "https://cache.example.org/".into(),
         server_name: "private".into(),
+        extra: Default::default(),
     };
     let renderer = headless().await;
     let size = Size::new(800.0, 1000.0);
@@ -199,6 +202,7 @@ async fn cache_settings_require_confirmation_before_forgetting() {
         cache_expiration: attic::now(),
         server_url: "https://cache.example.org/".into(),
         server_name: "private".into(),
+        extra: Default::default(),
     };
     let mut app = boot_with_cache(Ok(Some(metadata.clone())));
     app.screen =
@@ -392,6 +396,7 @@ async fn overview_shows_saved_cache_warnings_without_a_repository_or_cli() {
         cache_expiration: expired,
         server_url: "https://cache.example.org/".to_owned(),
         server_name: "private".to_owned(),
+        extra: Default::default(),
     };
 
     let mut app = boot_with_cache(Ok(Some(metadata.clone())));

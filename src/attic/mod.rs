@@ -9,6 +9,7 @@ use std::{
 
 use chrono::{DateTime, Datelike, SecondsFormat, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use tokio::{process::Command, time::timeout};
 use url::Url;
 
@@ -35,6 +36,8 @@ pub struct Metadata {
     pub cache_expiration: DateTime<Utc>,
     pub server_url: String,
     pub server_name: String,
+    #[serde(flatten)]
+    pub(crate) extra: Map<String, Value>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -166,6 +169,7 @@ impl Connection {
                 cache_expiration: token.expiration,
                 server_url: url.into(),
                 server_name: server_name.to_owned(),
+                extra: Map::new(),
             },
             secret: secret.to_owned(),
         })
@@ -242,13 +246,21 @@ async fn connect_with(
         kind: FailureKind::MetadataWrite,
     };
     let directory = directory.ok_or(prepare_error)?;
-    let temp_metadata = {
+    let (metadata, temp_metadata) = {
         let directory = directory.clone();
-        let metadata = metadata.clone();
-        tokio::task::spawn_blocking(move || config::prepare_json(&directory, &metadata))
-            .await
-            .map_err(|_| prepare_error)?
-            .map_err(|_| prepare_error)?
+        tokio::task::spawn_blocking(move || {
+            let mut metadata = metadata;
+            if let Ok(Some(previous)) =
+                config::read_json::<Metadata>(&directory.join(METADATA_FILE))
+            {
+                metadata.extra = previous.extra;
+            }
+            let file = config::prepare_json(&directory, &metadata)?;
+            Ok::<_, io::Error>((metadata, file))
+        })
+        .await
+        .map_err(|_| prepare_error)?
+        .map_err(|_| prepare_error)?
     };
     let runner = runner
         .with_secret(secret.clone())
