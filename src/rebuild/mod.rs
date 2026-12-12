@@ -25,6 +25,7 @@ const NIX: &str = "nix";
 const NIX_STORE: &str = "/run/current-system/sw/bin/nix-store";
 
 mod apply;
+pub(crate) use apply::helper_command;
 pub mod history;
 mod progress;
 mod sleep;

@@ -1901,12 +1901,18 @@ name = "nixos-manager-apply"
 version = "0.1.0"
 dependencies = [
  "nixos-manager-apply-protocol",
+ "serde_json",
  "signal-hook",
 ]
 
 [[package]]
 name = "nixos-manager-apply-protocol"
 version = "0.1.0"
+dependencies = [
+ "rustix 1.1.6",
+ "serde",
+ "tempfile",
+]
 
 [[package]]
 name = "num-traits"

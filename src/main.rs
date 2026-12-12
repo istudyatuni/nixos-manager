@@ -2,6 +2,7 @@ mod app;
 mod attic;
 mod command_runner;
 mod config;
+mod external_config;
 mod git;
 mod i18n;
 mod rebuild;

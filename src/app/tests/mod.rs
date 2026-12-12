@@ -1,4 +1,5 @@
 mod cache;
+mod external_config;
 mod history;
 mod icons;
 mod journal;

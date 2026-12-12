@@ -25,7 +25,7 @@ use std::{
 
 use nixos_manager_apply_protocol::{
     APPLY, DELETE_GENERATIONS, Mode, NIX_ENV, READY, REGISTERED, SELECTION_CHANGED, SYSTEM_PROFILE,
-    delete_generation_args,
+    config_file, delete_generation_args,
     system::{Generation, State},
     system_script,
 };
@@ -34,6 +34,24 @@ use signal_hook::{consts::SIGINT, flag};
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let argument = args.next();
+    if argument.as_deref() == Some(OsStr::new(config_file::SAVE_CONFIG)) {
+        let Some(path) = args.next().filter(|_| args.next().is_none()) else {
+            return ExitCode::from(2);
+        };
+        let Ok(request) =
+            serde_json::from_reader::<_, config_file::Replacement>(io::stdin().lock())
+        else {
+            return ExitCode::from(2);
+        };
+        return ExitCode::from(match request.save(Path::new(&path)) {
+            Ok(()) => 0,
+            Err(config_file::Error::Changed) => config_file::CHANGED,
+            Err(config_file::Error::InvalidEnv) => config_file::INVALID_ENV,
+            Err(config_file::Error::Managed) => config_file::MANAGED,
+            Err(config_file::Error::Unsupported) => config_file::UNSUPPORTED,
+            Err(config_file::Error::Io(_)) => 1,
+        });
+    }
     if argument.as_deref() == Some(OsStr::new(DELETE_GENERATIONS)) {
         return result_code(delete_generations(args));
     }

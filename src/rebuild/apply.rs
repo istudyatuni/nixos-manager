@@ -34,7 +34,7 @@ impl Operation {
     }
 }
 
-fn helper_command(argument: &str) -> Result<Command, Error> {
+pub(crate) fn helper_command(argument: &str) -> Result<Command, Error> {
     let mut command = Command::new(PKEXEC);
     command
         // pkexec validates an inherited SHELL against /etc/shells.

@@ -21,6 +21,9 @@ impl App {
     pub fn view(&self) -> Element<'_, Message> {
         let dialog = match &self.screen {
             Screen::Overview => None,
+            Screen::ExternalConfig(state) => {
+                Some(state.view(&self.i18n).map(Message::ExternalConfig))
+            }
             Screen::ConfirmJournalDeletion {
                 actions, errors, ..
             } => Some(overview::deletion_confirmation(

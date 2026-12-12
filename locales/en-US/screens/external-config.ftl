@@ -1,0 +1,33 @@
+external-title = External configuration files
+external-type = Type
+external-path = File path
+external-path-hint = Enter an absolute path
+external-open = Open
+external-browse = Choose file
+external-history = Previously configured files
+external-forget = Remove from history
+external-name = Name
+external-value = Value
+external-remove = Remove variable
+external-keep = Continue editing
+external-discard = Discard changes
+external-discard-title = Discard unsaved changes?
+external-new = Saving will create this file with permissions 0600
+external-invalid-name = Start the name with an ASCII letter or underscore. Digits are also allowed after the first character.
+external-invalid-value = Use a single line with balanced quotes and no line continuation.
+external-duplicate = This name is already in use
+external-unsupported = Read only. Line { $line } is outside the supported single-line NAME=value format.
+external-managed = Read only. This file is managed by Nix.
+external-absolute-path = Enter an absolute file path
+external-changed = The file changed on disk. Open it again to load its current contents.
+external-read-error = Could not open the file. Check the path, parent directory and symlink target.
+external-read-denied = The current user does not have permission to read this file
+external-file-type = Choose a regular text file
+external-encoding = The file contains data outside the UTF-8 encoding
+external-metadata = Cannot safely replace a file with special permissions or hard links
+external-write-error = Could not write the file. Your edits are still in the editor.
+external-auth-error = Could not obtain write permission. Your edits are still in the editor.
+external-picker-error = Could not choose a local file through the system dialog. You can enter the path manually.
+external-history-error = Could not load or update the path history
+external-saved-history-error = File saved. Could not update the path history. Click Open to reopen the file.
+external-invalid-env = Only files with single-line NAME=value assignments can be saved

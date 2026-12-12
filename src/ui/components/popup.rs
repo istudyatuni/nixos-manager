@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use iced::{
     Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector,
     advanced::{
@@ -256,14 +258,17 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Anchored<'_, Message> 
                 Behavior::Hover(state)
             }
         };
-        Some(overlay::Element::new(Box::new(Popup {
+        let popup = Popup {
             panel: self.panel.as_widget_mut(),
             tree: &mut tree.children[1],
             anchor,
             behavior,
             alignment: self.alignment,
             fit_below: self.fit_below,
-        })))
+        };
+        Some(overlay::Element::new(Box::new(PopupLayer(RefCell::new(
+            popup,
+        )))))
     }
 }
 
@@ -281,7 +286,73 @@ struct Popup<'a, Message> {
     fit_below: bool,
 }
 
-impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer> for Popup<'_, Message> {
+// keep the panel's cursor when the deepest Iced overlay is a passive tooltip
+struct PopupLayer<'a, Message>(RefCell<Popup<'a, Message>>);
+
+impl<Message: Clone> Popup<'_, Message> {
+    fn nested(&mut self) -> overlay::Nested<'_, Message, Theme, Renderer> {
+        overlay::Nested::new(overlay::Element::new(Box::new(self)))
+    }
+}
+
+impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer> for PopupLayer<'_, Message> {
+    fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
+        self.0.get_mut().nested().layout(renderer, bounds)
+    }
+
+    fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        self.0
+            .get_mut()
+            .nested()
+            .operate(layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        self.0
+            .get_mut()
+            .nested()
+            .update(event, layout, cursor, renderer, clipboard, shell);
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+    ) {
+        self.0
+            .borrow_mut()
+            .nested()
+            .draw(renderer, theme, style, layout, cursor);
+    }
+
+    fn mouse_interaction(
+        &self,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let popup = &mut *self.0.borrow_mut();
+        let interaction = popup.nested().mouse_interaction(layout, cursor, renderer);
+        if interaction == mouse::Interaction::None {
+            popup.mouse_interaction(layout.child(0), cursor, renderer)
+        } else {
+            interaction
+        }
+    }
+}
+
+impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer> for &mut Popup<'_, Message> {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
         let below = self.anchor.y + self.anchor.height + spacing::SM;
         let available_below = bounds.height - below;
@@ -416,6 +487,16 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer> for Popup<'_, Me
         );
     }
 
+    fn overlay<'a>(
+        &'a mut self,
+        layout: Layout<'a>,
+        renderer: &Renderer,
+    ) -> Option<overlay::Element<'a, Message, Theme, Renderer>> {
+        let panel = layout.children().next()?;
+        self.panel
+            .overlay(self.tree, panel, renderer, &layout.bounds(), Vector::ZERO)
+    }
+
     fn mouse_interaction(
         &self,
         layout: Layout<'_>,
@@ -426,8 +507,14 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer> for Popup<'_, Me
         if matches!(self.behavior, Behavior::Hover(_)) && cursor.is_over(panel.bounds()) {
             return mouse::Interaction::Idle;
         }
-        self.panel
-            .mouse_interaction(self.tree, panel, cursor, &layout.bounds(), renderer)
+        let interaction =
+            self.panel
+                .mouse_interaction(self.tree, panel, cursor, &layout.bounds(), renderer);
+        if interaction == mouse::Interaction::None && cursor.is_over(panel.bounds()) {
+            mouse::Interaction::Idle
+        } else {
+            interaction
+        }
     }
 }
 

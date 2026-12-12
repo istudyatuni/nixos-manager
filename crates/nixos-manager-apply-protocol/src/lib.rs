@@ -7,6 +7,7 @@ use std::{
     str::FromStr,
 };
 
+pub mod config_file;
 pub mod system;
 
 pub const NIX_ENV: &str = "/run/current-system/sw/bin/nix-env";

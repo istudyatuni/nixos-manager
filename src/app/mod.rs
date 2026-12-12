@@ -32,6 +32,7 @@ use crate::{
 mod build;
 mod cache;
 mod cleanup;
+mod external_config;
 mod history;
 mod journal;
 mod notifications;
@@ -83,6 +84,7 @@ pub enum Message {
     OpenSettings,
     OpenRepositorySettings,
     OpenCacheSettings,
+    ExternalConfig(crate::ui::screens::external_config::Message),
     BuildHistory(build_history::Message),
     StoreMaintenance(store_clean::Message),
     DiskUsageLoaded(u64, Option<DiskUsage>),
@@ -237,6 +239,7 @@ impl App {
             | Screen::ConfirmJournalDeletion { .. }
             | Screen::StoreMaintenance
             | Screen::CacheSettings(_)
+            | Screen::ExternalConfig(_)
             | Screen::BuildHistory(_) => self
                 .config
                 .as_ref()
@@ -254,6 +257,7 @@ impl App {
             || self.overview.actions_menu_open
             || self.overview.journal_history.menu_open()
             || history
+            || matches!(self.screen, Screen::ExternalConfig(_))
             || matches!(self.screen, Screen::ConfirmJournalDeletion { .. })
             || matches!(self.screen, Screen::StoreMaintenance)
             || cache
@@ -314,6 +318,17 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::ExternalConfig(action) => return self.update_external_config(action),
+            Message::Overview(overview::Message::OpenExternalConfig) => {
+                if self.actions_available() && matches!(self.screen, Screen::Overview) {
+                    return self.open_external_config();
+                }
+            }
+            Message::WindowCloseRequested(id)
+                if matches!(self.screen, Screen::ExternalConfig(_)) =>
+            {
+                return self.close_external_window(id);
+            }
             Message::WindowCloseRequested(id) => {
                 self.pending_close = Some(id);
                 return self.finish_pending_close();
@@ -515,6 +530,13 @@ impl App {
                     self.overview.actions_menu_open = false;
                     self.overview.journal_history.dismiss_menu();
                 }
+                Screen::ExternalConfig(ref mut state) => {
+                    if state.history_open {
+                        state.history_open = false;
+                    } else if !state.busy && !state.dirty() && state.confirm.is_none() {
+                        self.screen = Screen::Overview;
+                    }
+                }
                 Screen::StoreMaintenance | Screen::ConfirmJournalDeletion { .. } => {
                     self.screen = Screen::Overview;
                 }
@@ -533,7 +555,8 @@ impl App {
                     || matches!(&self.screen, Screen::CacheSettings(state) if !state.busy())
                     || matches!(
                         self.screen,
-                        Screen::BuildHistory(_)
+                        Screen::ExternalConfig(_)
+                            | Screen::BuildHistory(_)
                             | Screen::StoreMaintenance
                             | Screen::ConfirmJournalDeletion { .. }
                     )

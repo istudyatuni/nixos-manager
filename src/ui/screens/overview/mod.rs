@@ -39,6 +39,7 @@ pub enum Message {
     CloseActionsMenu,
     OpenBuildHistory,
     OpenStoreMaintenance,
+    OpenExternalConfig,
     InterruptRebuild,
     InterruptStore(Operation),
     ToggleJournal,
@@ -269,6 +270,10 @@ fn actions_menu<'a>(
             (
                 i18n.text("store-maintenance-title"),
                 Some(Message::OpenStoreMaintenance),
+            ),
+            (
+                i18n.text("external-title"),
+                Some(Message::OpenExternalConfig),
             ),
         ])
     });
