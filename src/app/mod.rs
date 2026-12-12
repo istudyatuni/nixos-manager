@@ -48,6 +48,7 @@ pub struct App {
     settings_menu_open: bool,
     i18n: I18n,
     theme: Theme,
+    monitor_scale: f32,
     home: Option<PathBuf>,
     config: Option<Config>,
     cache: Result<Option<attic::Metadata>, attic::LoadError>,
@@ -80,6 +81,8 @@ pub struct App {
 #[derive(Clone)]
 pub enum Message {
     WindowCloseRequested(window::Id),
+    ReadWindowScale(window::Id),
+    WindowScale(f32),
     OpenSettingsMenu,
     OpenSettings,
     OpenRepositorySettings,
@@ -132,6 +135,7 @@ impl App {
             settings_menu_open: false,
             i18n: I18n::system(),
             theme: style::theme(),
+            monitor_scale: 1.0,
             home: env::home_dir(),
             config: None,
             cache: Ok(None),
@@ -250,7 +254,13 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let close = window::close_requests().map(Message::WindowCloseRequested);
+        let window_events = window::events().filter_map(|(id, event)| match event {
+            window::Event::Opened { .. } | window::Event::Rescaled(_) => {
+                Some(Message::ReadWindowScale(id))
+            }
+            window::Event::CloseRequested => Some(Message::WindowCloseRequested(id)),
+            _ => None,
+        });
         let cache = matches!(self.screen, Screen::CacheSettings(_));
         let history = matches!(self.screen, Screen::BuildHistory(_));
         if self.settings_menu_open
@@ -264,7 +274,7 @@ impl App {
             || matches!(&self.screen, Screen::Settings(state) if !state.saving())
         {
             Subscription::batch([
-                close,
+                window_events,
                 event::listen_with(|event, status, _| match (event, status) {
                     (
                         Event::Keyboard(keyboard::Event::KeyPressed {
@@ -287,7 +297,7 @@ impl App {
             ])
         } else if matches!(self.screen, Screen::Overview) {
             Subscription::batch([
-                close,
+                window_events,
                 event::listen_with(|event, _, _| {
                     let Event::Keyboard(keyboard::Event::KeyPressed {
                         key,
@@ -312,12 +322,16 @@ impl App {
                 }),
             ])
         } else {
-            close
+            window_events
         }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::ReadWindowScale(id) => {
+                return window::scale_factor(id).map(Message::WindowScale);
+            }
+            Message::WindowScale(scale) => self.monitor_scale = scale,
             Message::ExternalConfig(action) => return self.update_external_config(action),
             Message::Overview(overview::Message::OpenExternalConfig) => {
                 if self.actions_available() && matches!(self.screen, Screen::Overview) {

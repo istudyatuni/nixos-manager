@@ -1,7 +1,7 @@
 use fluent_bundle::FluentArgs;
 use iced::{
-    Center, Element, Fill, Font, Right,
-    widget::{Column, button, column, container, pick_list, row, scrollable, space, text},
+    Center, Element, Fill, Font, Right, padding,
+    widget::{Column, Text, button, column, container, pick_list, row, scrollable, space, text},
 };
 
 use super::{Message, State};
@@ -16,7 +16,7 @@ use crate::{
 };
 
 impl State {
-    pub fn view<'a>(&'a self, i18n: &'a I18n) -> Element<'a, Message> {
+    pub fn view<'a>(&'a self, i18n: &'a I18n, scale: f32) -> Element<'a, Message> {
         modal::dialog_with_width(
             720.0,
             move || {
@@ -36,13 +36,13 @@ impl State {
                     .spacing(spacing::XL)
                     .into();
                 }
-                self.form(i18n)
+                self.form(i18n, scale)
             },
             (!self.busy && !self.dirty() && self.confirm.is_none()).then_some(Message::Cancel),
         )
     }
 
-    fn form<'a>(&'a self, i18n: &'a I18n) -> Element<'a, Message> {
+    fn form<'a>(&'a self, i18n: &'a I18n, scale: f32) -> Element<'a, Message> {
         let idle = !self.busy;
         let open = (idle && !self.path.is_empty()).then(|| Message::Open(self.path.clone()));
         let path = text_input(&i18n.text("external-path-hint"), &self.path)
@@ -52,18 +52,13 @@ impl State {
             .handle(icon::pick_list_handle())
             .style(pick_lists::field)
             .menu_style(pick_lists::menu);
-        let browse = icon_button::view(
+        let browse = path_button(
+            scale,
             icon::folder_open(),
             i18n.text("external-browse"),
             idle.then_some(Message::Browse),
-            buttons::secondary,
         );
-        let open = icon_button::view(
-            icon::check(),
-            i18n.text("external-open"),
-            open,
-            buttons::secondary,
-        );
+        let open = path_button(scale, icon::check(), i18n.text("external-open"), open);
         let header = row![
             text(i18n.text("external-title")).size(22),
             space().width(Fill),
@@ -138,7 +133,7 @@ impl State {
         column![
             header,
             text(i18n.text("external-path")),
-            row![path, self.history_menu(i18n), browse, open]
+            row![path, self.history_menu(i18n, scale), browse, open]
                 .align_y(Center)
                 .spacing(spacing::SM),
             scrollable(body).height(Fill),
@@ -152,12 +147,12 @@ impl State {
         .into()
     }
 
-    fn history_menu<'a>(&'a self, i18n: &'a I18n) -> Element<'a, Message> {
-        let trigger = icon_button::view(
+    fn history_menu<'a>(&'a self, i18n: &'a I18n, scale: f32) -> Element<'a, Message> {
+        let trigger = path_button(
+            scale,
             icon::chevron_down(),
             i18n.text("external-history"),
             (!self.busy && !self.recent.is_empty()).then_some(Message::History(!self.history_open)),
-            buttons::secondary,
         );
         let panel = self.history_open.then(|| {
             let items = Column::with_children(self.recent.iter().map(|path| {
@@ -187,6 +182,24 @@ impl State {
         });
         popup::on_click_below(trigger, panel, Message::History(false), Right)
     }
+}
+
+// the fix is local to the path buttons, but pixel rounding can shift Lucide icons
+// vertically in buttons on other screens too
+fn path_button<'a>(
+    scale: f32,
+    icon: Text<'a>,
+    label: String,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    const ICON_SIZE: f32 = 16.0;
+    // keep half-pixel ties stable when the logical coordinates are converted back to pixels
+    const ROUNDING_MARGIN: f32 = 1.0 / 512.0;
+    // an even pixel line box and a half-pixel offset round the glyph to the button center
+    let line_height = 2.0 * (ICON_SIZE * scale / 2.0).round() / scale;
+    let glyph = container(icon.size(ICON_SIZE).line_height(iced::Pixels(line_height)))
+        .padding(padding::top((1.0 + ROUNDING_MARGIN) / scale));
+    icon_button::view(glyph, label, on_press, buttons::secondary)
 }
 
 fn entry_row<'a>(

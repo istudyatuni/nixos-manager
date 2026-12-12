@@ -236,3 +236,78 @@ async fn history_extends_left_from_its_button_and_shows_the_forget_tooltip() {
         matches!(messages.as_slice(), [Message::ExternalConfig(Editor::Forget(path))] if path == "/configs/app.env")
     );
 }
+
+#[tokio::test]
+async fn path_button_icons_stay_centered_when_a_file_opens() {
+    use crate::ui::icon;
+    use iced::{
+        Color, Rectangle, Theme,
+        advanced::{
+            Layout, mouse,
+            renderer::{self, Headless, Renderer as _},
+        },
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.env");
+    std::fs::write(&path, "KEY=value\n").unwrap();
+    let file = external_config::open(path.clone()).await.unwrap();
+    let path = path.to_str().unwrap();
+    let mut app = boot_with_cache(Ok(None));
+    let mut renderer = headless().await;
+    for height in [720, 721] {
+        let size = Size::new(1200, height);
+        for scale in [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0] {
+            let viewport =
+                Rectangle::with_size(Size::new(size.width as f32 / scale, height as f32 / scale));
+            let _ = app.update(Message::WindowScale(scale));
+            let offsets = [false, true].map(|opened| {
+                app.screen = Screen::ExternalConfig(Box::new(State {
+                    path: path.into(),
+                    opened: if opened { path.into() } else { String::new() },
+                    file: opened.then(|| file.clone()),
+                    ..State::default()
+                }));
+                let mut view = app.view();
+                let (tree, node, labels) = layout(&mut view, &renderer, viewport.size());
+                renderer.reset(viewport);
+                view.as_widget().draw(
+                    &tree,
+                    &mut renderer,
+                    &Theme::Dark,
+                    &renderer::Style::default(),
+                    Layout::new(&node),
+                    mouse::Cursor::Unavailable,
+                    &viewport,
+                );
+                let pixels = renderer.screenshot(size, scale, Color::BLACK);
+                ["chevron_down", "folder_open", "check"].map(|name| {
+                    let glyph = labels.bounds(icon::glyph(name));
+                    let button = labels
+                        .containers
+                        .iter()
+                        .find(|r| r.width == 34.0 && r.contains(glyph.center()))
+                        .unwrap();
+                    // exclude the border and measure the visible pixels inside the button
+                    let xs = ((button.x + 3.0) * scale).ceil() as usize
+                        ..((button.x + button.width - 3.0) * scale) as usize;
+                    let ys = ((button.y + 3.0) * scale).ceil() as usize
+                        ..((button.y + button.height - 3.0) * scale) as usize;
+                    let mut ink = ys.filter(|&y| {
+                        xs.clone()
+                            .any(|x| pixels[(y * size.width as usize + x) * 4] > 45)
+                    });
+                    let top = ink.next().expect("visible icon");
+                    let bottom = ink.next_back().unwrap_or(top);
+                    let center = (top + bottom + 1) as f32 / 2.0;
+                    center - (button.center_y() * scale).round()
+                })
+            });
+            assert_eq!(offsets[0], offsets[1], "height {height}, scale {scale}");
+            assert!(
+                offsets[0].iter().all(|offset| offset.abs() <= 0.5),
+                "height {height}, scale {scale}: {offsets:?}"
+            );
+        }
+    }
+}
