@@ -3,6 +3,7 @@ external-type = Тип
 external-path = Путь к файлу
 external-path-hint = Введите полный путь
 external-open = Открыть
+external-close-file = Закрыть файл
 external-browse = Выбрать файл
 external-history = Ранее настроенные файлы
 external-forget = Убрать из истории

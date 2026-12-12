@@ -3,6 +3,7 @@ external-type = Type
 external-path = File path
 external-path-hint = Enter an absolute path
 external-open = Open
+external-close-file = Close file
 external-browse = Choose file
 external-history = Previously configured files
 external-forget = Remove from history

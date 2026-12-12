@@ -58,6 +58,15 @@ impl App {
                     Message::ExternalConfig(Editor::Loaded(r))
                 })
             }
+            Target::CloseFile => {
+                if let Screen::ExternalConfig(state) = &mut self.screen {
+                    state.path.clear();
+                    state.opened.clear();
+                    state.file = None;
+                    state.error = None;
+                }
+                Task::none()
+            }
             Target::Close => {
                 self.screen = Screen::Overview;
                 Task::none()
@@ -129,6 +138,7 @@ impl App {
             }
             _ if state.confirm.is_some() => return Task::none(),
             Editor::Cancel => return self.request_external_target(Target::Close),
+            Editor::CloseFile => return self.request_external_target(Target::CloseFile),
             Editor::Open(path) if !path.is_empty() => {
                 if !std::path::Path::new(&path).is_absolute() {
                     state.error = Some("external-absolute-path");

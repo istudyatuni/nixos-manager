@@ -7,6 +7,7 @@ mod view;
 #[derive(Clone)]
 pub enum Target {
     File(String),
+    CloseFile,
     Close,
     Window(window::Id),
 }
@@ -16,6 +17,7 @@ pub enum Message {
     SelectEnv,
     Path(String),
     Open(String),
+    CloseFile,
     Browse,
     Picked(Result<Option<String>, &'static str>),
     History(bool),

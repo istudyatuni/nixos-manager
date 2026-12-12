@@ -58,7 +58,17 @@ impl State {
             i18n.text("external-browse"),
             idle.then_some(Message::Browse),
         );
-        let open = path_button(scale, icon::check(), i18n.text("external-open"), open);
+        let file_action =
+            if self.file.is_some() && (self.path == self.opened || self.path.is_empty()) {
+                path_button(
+                    scale,
+                    icon::close(),
+                    i18n.text("external-close-file"),
+                    idle.then_some(Message::CloseFile),
+                )
+            } else {
+                path_button(scale, icon::check(), i18n.text("external-open"), open)
+            };
         let header = row![
             text(i18n.text("external-title")).size(22),
             space().width(Fill),
@@ -133,7 +143,7 @@ impl State {
         column![
             header,
             text(i18n.text("external-path")),
-            row![path, self.history_menu(i18n, scale), browse, open]
+            row![path, self.history_menu(i18n, scale), browse, file_action]
                 .align_y(Center)
                 .spacing(spacing::SM),
             scrollable(body).height(Fill),

@@ -65,6 +65,45 @@ async fn dirty_edits_survive_dismissal_switches_failed_saves_and_window_close() 
 }
 
 #[tokio::test]
+async fn closing_a_file_clears_the_editor_and_keeps_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.env");
+    std::fs::write(&path, "A=original").unwrap();
+    let file = external_config::open(path.clone()).await.unwrap();
+    let path = path.to_str().unwrap();
+    let mut app = boot_with_cache(Ok(None));
+    for dirty in [false, true] {
+        app.screen = Screen::ExternalConfig(Box::new(State {
+            path: path.into(),
+            opened: path.into(),
+            file: Some(file.clone()),
+            recent: vec![path.into()],
+            ..State::default()
+        }));
+        if dirty {
+            let _ = app.update(Message::ExternalConfig(Editor::Edit(
+                0,
+                Field::Value,
+                "changed".into(),
+            )));
+            let _ = app.update(Message::ExternalConfig(Editor::CloseFile));
+            assert!(matches!(state(&app).confirm, Some(Target::CloseFile)));
+            let _ = app.update(Message::ExternalConfig(Editor::Keep));
+            assert!(state(&app).dirty() && state(&app).can_save());
+        }
+        let _ = app.update(Message::ExternalConfig(Editor::CloseFile));
+        if dirty {
+            let _ = app.update(Message::ExternalConfig(Editor::Discard));
+        }
+        let editor = state(&app);
+        assert!(editor.path.is_empty() && editor.opened.is_empty());
+        assert!(editor.file.is_none() && editor.confirm.is_none());
+        assert_eq!(editor.recent, [path]);
+        assert!(!editor.can_save());
+    }
+}
+
+#[tokio::test]
 async fn footer_stays_visible_with_many_entries() {
     let mut app = boot_with_cache(Ok(None));
     let dir = tempfile::tempdir().unwrap();
@@ -281,7 +320,8 @@ async fn path_button_icons_stay_centered_when_a_file_opens() {
                     &viewport,
                 );
                 let pixels = renderer.screenshot(size, scale, Color::BLACK);
-                ["chevron_down", "folder_open", "check"].map(|name| {
+                let action = if opened { "close" } else { "check" };
+                ["chevron_down", "folder_open", action].map(|name| {
                     let glyph = labels.bounds(icon::glyph(name));
                     let button = labels
                         .containers
@@ -303,9 +343,13 @@ async fn path_button_icons_stay_centered_when_a_file_opens() {
                     center - (button.center_y() * scale).round()
                 })
             });
-            assert_eq!(offsets[0], offsets[1], "height {height}, scale {scale}");
+            assert_eq!(
+                &offsets[0][..2],
+                &offsets[1][..2],
+                "height {height}, scale {scale}"
+            );
             assert!(
-                offsets[0].iter().all(|offset| offset.abs() <= 0.5),
+                offsets.iter().flatten().all(|offset| offset.abs() <= 0.5),
                 "height {height}, scale {scale}: {offsets:?}"
             );
         }
