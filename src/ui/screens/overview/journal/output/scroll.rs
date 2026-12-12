@@ -6,10 +6,13 @@ use iced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, renderer,
         widget::{Id, Operation, Tree, operation, tree},
     },
+    keyboard::{self, Key, key::Named},
     widget::{Scrollable, scrollable},
 };
 
-use super::{Log, Message};
+use super::{Interaction, Log, Message};
+
+const LOG_SCROLL: &str = "journal-output-scroll";
 
 #[derive(Default)]
 pub(super) struct Position {
@@ -30,6 +33,7 @@ impl Position {
     ) -> Element<'a, Message> {
         Element::new(View {
             scrollable: scrollable(content)
+                .id(LOG_SCROLL)
                 .width(Fill)
                 .height(Shrink)
                 .anchor_bottom(),
@@ -160,6 +164,33 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(key),
+            modifiers,
+            ..
+        }) = event
+            && modifiers.is_empty()
+            && tree.children[0].state.downcast_ref::<Interaction>().focused
+        {
+            // offsets are measured from the bottom because the log follows its tail
+            let distance = match key {
+                Named::PageUp => Some(layout.bounds().height),
+                Named::PageDown => Some(-layout.bounds().height),
+                Named::Home => layout.children().next().map(|child| child.bounds().height),
+                Named::End => layout.children().next().map(|child| -child.bounds().height),
+                _ => None,
+            };
+            if let Some(y) = distance {
+                let mut scroll = operation::scrollable::scroll_by(
+                    LOG_SCROLL.into(),
+                    operation::scrollable::AbsoluteOffset { x: 0.0, y },
+                );
+                self.scrollable.operate(tree, layout, renderer, &mut scroll);
+                shell.capture_event();
+                shell.request_redraw();
+                return;
+            }
+        }
         self.scrollable.update(
             tree, event, layout, cursor, renderer, clipboard, shell, viewport,
         );

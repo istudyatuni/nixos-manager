@@ -4,6 +4,7 @@ use fluent_bundle::FluentArgs;
 use iced::{
     Event, Rectangle, Size, Vector,
     advanced::{Layout, Shell, clipboard, mouse, overlay},
+    keyboard::{self, Key, key},
 };
 
 use super::support::{Labels, boot_with_cache, headless, layout};
@@ -13,6 +14,63 @@ use crate::{
     session_log::{SessionLocation, archive},
     ui::{icon, screens::overview::Message as Overview},
 };
+
+#[tokio::test]
+async fn focused_journal_scrolls_by_page_and_to_either_end() {
+    let mut app = boot_with_cache(Ok(None));
+    app.overview.append_journal((0..200).map(|i| LogLine {
+        text: format!("line {i}"),
+        is_command: false,
+        failure: None,
+    }));
+    app.overview.set_journal_expanded(true);
+    let renderer = headless().await;
+    let size = Size::new(800.0, 540.0);
+    let mut view = app.view();
+    let (mut tree, node, labels) = layout(&mut view, &renderer, size);
+    let (bounds, bottom) = labels.scroll_viewport.unwrap();
+    assert!(bottom.y > 2.0 * bounds.height);
+    let mut send = |event| {
+        let widget = view.as_widget_mut();
+        widget.update(
+            &mut tree,
+            &event,
+            Layout::new(&node),
+            mouse::Cursor::Available(bounds.center()),
+            &renderer,
+            &mut clipboard::Null,
+            &mut Shell::new(&mut Vec::new()),
+            &Rectangle::with_size(size),
+        );
+        let mut labels = Labels::default();
+        widget.operate(&mut tree, Layout::new(&node), &renderer, &mut labels);
+        labels.scroll_viewport.unwrap().1.y
+    };
+    let press = |named| {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(named),
+            modified_key: Key::Named(named),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::NONE,
+            repeat: false,
+            text: None,
+        })
+    };
+    assert_eq!(send(press(key::Named::Home)), bottom.y);
+    for event in [
+        mouse::Event::ButtonPressed(mouse::Button::Left),
+        mouse::Event::ButtonReleased(mouse::Button::Left),
+    ] {
+        send(Event::Mouse(event));
+    }
+    assert!((send(press(key::Named::PageUp)) - (bottom.y - bounds.height)).abs() <= 1.0);
+    assert_eq!(send(press(key::Named::Home)), 0.0);
+    assert_eq!(send(press(key::Named::PageUp)), 0.0);
+    assert_eq!(send(press(key::Named::PageDown)), bounds.height.round());
+    assert_eq!(send(press(key::Named::End)), bottom.y);
+    assert_eq!(send(press(key::Named::PageDown)), bottom.y);
+}
 
 #[tokio::test]
 async fn journal_history_opens_from_the_header_and_keeps_live_output() -> io::Result<()> {
