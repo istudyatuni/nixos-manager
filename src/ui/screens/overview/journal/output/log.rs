@@ -23,7 +23,8 @@ use crate::{
 use super::search::Search;
 
 const FONT_SIZE: Pixels = Pixels(13.0);
-const LINE_HEIGHT: Pixels = Pixels(FONT_SIZE.0 * 1.3);
+// Iced rounds scroll offsets to whole pixels, so trimming rows must shift the text by whole pixels too
+const LINE_HEIGHT: Pixels = Pixels(17.0);
 const FAILURE_MARKER_WIDTH: f32 = 3.0;
 
 #[derive(Default)]

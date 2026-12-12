@@ -22,7 +22,6 @@ pub(super) struct Position {
 struct Snapshot {
     node: layout::Node,
     log_top: f64,
-    offset: f64,
 }
 
 impl Position {
@@ -93,7 +92,7 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
                     return node;
                 }
                 let discarded_height = if old_content.size().width == content.size().width {
-                    log_top - old.log_top
+                    (log_top - old.log_top) as f32
                 } else {
                     0.0
                 };
@@ -109,11 +108,10 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
                 .search
                 .as_ref()
                 .is_none_or(|search| search.selected().is_none()),
-            target_offset: target.map(|y| f64::from(y - node.size().height / 2.0)),
-            max_offset: f64::from((content.size().height - node.size().height).max(0.0)),
+            target_offset: target.map(|y| y - node.size().height / 2.0),
+            max_offset: (content.size().height - node.size().height).max(0.0),
             discarded_height,
-            previous_offset: previous.as_ref().map(|snapshot| snapshot.offset),
-            offset: 0.0,
+            initial: old_node.is_none(),
         };
         self.scrollable.operate(
             tree,
@@ -124,7 +122,6 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
         *previous = Some(Snapshot {
             node: node.clone(),
             log_top,
-            offset: restore.offset,
         });
         node
     }
@@ -211,11 +208,10 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
 
 struct Restore {
     follow_end: bool,
-    target_offset: Option<f64>,
-    max_offset: f64,
-    discarded_height: f64,
-    previous_offset: Option<f64>,
-    offset: f64,
+    target_offset: Option<f32>,
+    max_offset: f32,
+    discarded_height: f32,
+    initial: bool,
 }
 
 impl Operation for Restore {
@@ -229,23 +225,17 @@ impl Operation for Restore {
         translation: Vector,
         state: &mut dyn operation::Scrollable,
     ) {
-        // Preserve fractional pixels across repeated trims. Iced reports a
-        // rounded translation, so reuse our offset while that pixel matches.
-        let offset = self
-            .previous_offset
-            .filter(|offset| offset.round() == f64::from(translation.y))
-            .unwrap_or_else(|| f64::from(translation.y));
         let at_end = content_bounds.height - bounds.height - translation.y <= 0.5;
-        self.offset = if let Some(target) = self.target_offset {
+        let offset = if let Some(target) = self.target_offset {
             target.clamp(0.0, self.max_offset)
-        } else if self.previous_offset.is_none() || (at_end && self.follow_end) {
+        } else if self.initial || (at_end && self.follow_end) {
             self.max_offset
         } else {
-            (offset - self.discarded_height).clamp(0.0, self.max_offset)
+            (translation.y - self.discarded_height).clamp(0.0, self.max_offset)
         };
         state.scroll_to(operation::scrollable::AbsoluteOffset {
             x: None,
-            y: Some((self.max_offset - self.offset) as f32),
+            y: Some(self.max_offset - offset),
         });
     }
 }

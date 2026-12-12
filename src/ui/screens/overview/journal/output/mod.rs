@@ -301,7 +301,10 @@ fn copy_primary(log: &Log, clipboard: &mut dyn Clipboard) {
 
 #[cfg(test)]
 mod tests {
-    use iced::{Font, Pixels, Point, advanced::renderer::Headless};
+    use iced::{
+        Font, Pixels, Point,
+        advanced::renderer::{Headless, Renderer as _},
+    };
 
     use super::*;
 
@@ -316,6 +319,82 @@ mod tests {
         fn write(&mut self, kind: clipboard::Kind, contents: String) {
             assert_eq!(kind, clipboard::Kind::Primary);
             self.0 = Some(contents);
+        }
+    }
+
+    #[tokio::test]
+    async fn scrolled_text_stays_still_as_lines_arrive_and_old_lines_expire() {
+        use crate::{config::UI_SCALES, ui::icon};
+        use iced::advanced::graphics::text::font_system;
+
+        let mut renderer =
+            <Renderer as Headless>::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+                .await
+                .expect("software renderer");
+        // use bundled glyphs so the test also renders text without system fonts
+        font_system().write().unwrap().load_font(icon::FONT.into());
+        let short = icon::glyph("check");
+        let wrapped = short.repeat(16);
+        let line = |i| LogLine {
+            text: format!("{} {i}", if i % 4 == 0 { &wrapped } else { short }),
+            is_command: false,
+            failure: None,
+        };
+        let mut output = Output::default();
+        output.set_line_limit(NonZeroUsize::new(100).unwrap());
+        output.append((0..96).map(line));
+        let viewport = Rectangle::with_size(Size::new(160.0, 100.0));
+        let limits = layout::Limits::new(Size::ZERO, viewport.size());
+        let mut tree = Tree::new(&output.view());
+        let mut snapshot = |output: &Output, scroll_up: bool| {
+            let mut view = output.view();
+            let widget = view.as_widget_mut();
+            tree.diff(&*widget);
+            let node = widget.layout(&mut tree, &renderer, &limits);
+            let layout = Layout::new(&node);
+            let cursor = mouse::Cursor::Available(viewport.center());
+            if scroll_up {
+                widget.update(
+                    &mut tree,
+                    &Event::Mouse(mouse::Event::WheelScrolled {
+                        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: 500.0 },
+                    }),
+                    layout,
+                    cursor,
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut Vec::new()),
+                    &viewport,
+                );
+            }
+            renderer.reset(viewport);
+            widget.draw(
+                &tree,
+                &mut renderer,
+                &Theme::Dark,
+                &renderer::Style::default(),
+                layout,
+                cursor,
+                &viewport,
+            );
+            // leave the moving scrollbar outside the screenshot
+            UI_SCALES.map(|percent| {
+                let scale = f32::from(percent) / 100.0;
+                let size = Size::new((120.0 * scale) as u32, (100.0 * scale) as u32);
+                renderer.screenshot(size, scale, iced::Color::BLACK)
+            })
+        };
+        let initial = snapshot(&output, true);
+        assert!(initial[0].chunks_exact(4).any(|pixel| pixel[0] > 100));
+        for i in 96..116 {
+            output.append([line(i)]);
+            for (n, current) in snapshot(&output, false).iter().enumerate() {
+                assert!(
+                    current == &initial[n],
+                    "text moved on line {i} at {}%",
+                    UI_SCALES[n]
+                );
+            }
         }
     }
 
