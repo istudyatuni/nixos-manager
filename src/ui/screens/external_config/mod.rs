@@ -1,6 +1,6 @@
 use iced::window;
 
-use crate::external_config::{Loaded, env::Field};
+use crate::external_config::{Loaded, Saved, env::Field};
 
 mod view;
 
@@ -30,7 +30,7 @@ pub enum Message {
     Keep,
     Discard,
     Save,
-    Saved(Result<bool, &'static str>),
+    Saved(Result<Saved, &'static str>),
 }
 
 #[derive(Default)]

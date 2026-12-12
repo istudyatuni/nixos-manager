@@ -130,10 +130,11 @@ async fn footer_stays_visible_with_many_entries() {
 }
 
 #[tokio::test]
-async fn successful_save_with_history_failure_can_be_reopened_without_a_second_write() {
+async fn saving_keeps_the_file_open_for_further_edits_even_if_history_fails() {
+    use nixos_manager_apply_protocol::config_file::Replacement;
+
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config");
-    std::fs::write(&path, "A=original").unwrap();
     let opened = path.to_str().unwrap().to_owned();
     let mut app = boot_with_cache(Ok(None));
     app.screen = Screen::ExternalConfig(Box::new(State {
@@ -144,20 +145,53 @@ async fn successful_save_with_history_failure_can_be_reopened_without_a_second_w
     }));
     let _ = app.update(Message::ExternalConfig(Editor::Edit(
         0,
-        Field::Value,
-        "saved".into(),
+        Field::Name,
+        "A".into(),
     )));
-    let _ = app.update(Message::ExternalConfig(Editor::Save));
-    std::fs::write(&path, "A=saved").unwrap();
-    let _ = app.update(Message::ExternalConfig(Editor::Saved(Ok(false))));
-    assert_eq!(state(&app).error, Some("external-saved-history-error"));
-    assert!(!state(&app).dirty() && !state(&app).can_save());
-    let _ = app.update(Message::ExternalConfig(Editor::Open(opened)));
-    let _ = app.update(Message::ExternalConfig(Editor::Loaded(
-        external_config::open(path).await,
-    )));
-    assert!(state(&app).editable());
-    assert!(!state(&app).dirty());
+    for (value, history_ok) in [("first", true), ("second", false), ("third", true)] {
+        let _ = app.update(Message::ExternalConfig(Editor::Edit(
+            0,
+            Field::Value,
+            value.into(),
+        )));
+        assert!(state(&app).can_save());
+        let file = state(&app).file.as_ref().unwrap();
+        let request = Replacement {
+            original: (*file.original).clone(),
+            contents: file.document.as_ref().unwrap().render(),
+        };
+        let _ = app.update(Message::ExternalConfig(Editor::Save));
+        let file = external_config::save(opened.clone(), request)
+            .await
+            .unwrap();
+        let recent = history_ok.then(|| vec![opened.clone()]);
+        let _ = app.update(Message::ExternalConfig(Editor::Saved(Ok(
+            external_config::Saved { file, recent },
+        ))));
+        let editor = state(&app);
+        assert_eq!(editor.path, opened);
+        assert_eq!(editor.recent, [opened.as_str()]);
+        assert_eq!(
+            editor.error,
+            (!history_ok).then_some("external-saved-history-error")
+        );
+        assert!(editor.editable() && !editor.dirty() && !editor.can_save());
+        let expected = format!("A={value}\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        assert_eq!(
+            editor
+                .file
+                .as_ref()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .render(),
+            expected
+        );
+    }
+    let _ = app.update(Message::ExternalConfig(Editor::CloseFile));
+    assert!(state(&app).file.is_none());
 }
 
 #[tokio::test]

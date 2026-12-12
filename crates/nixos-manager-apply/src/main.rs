@@ -44,7 +44,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         return ExitCode::from(match request.save(Path::new(&path)) {
-            Ok(()) => 0,
+            Ok(stamp) => {
+                let _ = serde_json::to_writer(io::stdout().lock(), &stamp);
+                0
+            }
             Err(config_file::Error::Changed) => config_file::CHANGED,
             Err(config_file::Error::InvalidEnv) => config_file::INVALID_ENV,
             Err(config_file::Error::Managed) => config_file::MANAGED,

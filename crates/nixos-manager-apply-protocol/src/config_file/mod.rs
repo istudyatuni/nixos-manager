@@ -32,7 +32,7 @@ pub struct Snapshot {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Stamp {
+pub struct Stamp {
     device: u64,
     inode: u64,
     changed: (i64, i64),
@@ -174,7 +174,15 @@ fn copy_metadata(source: &File, dest: &File) -> Result<(), Error> {
 }
 
 impl Replacement {
-    pub fn save(&self, path: &Path) -> Result<(), Error> {
+    pub fn into_snapshot(self, stamp: Option<Stamp>) -> Snapshot {
+        Snapshot {
+            target: self.original.target,
+            contents: Some(self.contents),
+            stamp,
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<Option<Stamp>, Error> {
         if !syntax::supported(&self.contents)
             || !syntax::supported(self.original.contents.as_deref().unwrap_or_default())
         {
@@ -218,20 +226,21 @@ impl Replacement {
         if resolve(path)? != target || fs::canonicalize(&anchored)? != parent {
             return Err(Error::Changed);
         }
-        if source.is_some() {
+        let saved = if source.is_some() {
             let current = open_regular(&dest, false)?.ok_or(Error::Changed)?;
             if Some(Stamp::read(&current)?) != self.original.stamp {
                 return Err(Error::Changed);
             }
-            temp.persist(dest).map_err(|e| e.error)?;
+            temp.persist(dest).map_err(|e| e.error)?
         } else {
             temp.persist_noclobber(dest)
                 .map_err(|e| match e.error.kind() {
                     io::ErrorKind::AlreadyExists => Error::Changed,
                     _ => Error::Io(e.error),
-                })?;
-        }
-        Ok(())
+                })?
+        };
+        // the rename has committed even if metadata is unavailable
+        Ok(Stamp::read(&saved).ok())
     }
 }
 

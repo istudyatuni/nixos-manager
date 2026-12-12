@@ -3,7 +3,7 @@ use nixos_manager_apply_protocol::config_file::Replacement;
 
 use super::{App, Message};
 use crate::{
-    external_config::{self, history, picker},
+    external_config::{self, Saved, history, picker},
     ui::screens::{
         Screen,
         external_config::{Message as Editor, State, Target},
@@ -111,15 +111,13 @@ impl App {
             Editor::Saved(result) => {
                 state.busy = false;
                 match result {
-                    Ok(remembered) => {
-                        if let Some(id) = state.deferred_close.take() {
-                            return self.external_target(Target::Window(id));
+                    Ok(saved) => {
+                        state.file = Some(saved.file);
+                        if let Some(paths) = saved.recent {
+                            state.recent = paths;
+                        } else {
+                            state.error = Some("external-saved-history-error");
                         }
-                        if remembered {
-                            return self.external_target(Target::Close);
-                        }
-                        state.file = None;
-                        state.error = Some("external-saved-history-error");
                     }
                     Err(key) => state.error = Some(key),
                 }
@@ -175,12 +173,13 @@ impl App {
                 state.busy = true;
                 return Task::perform(
                     async move {
-                        external_config::save(path.clone(), request).await?;
-                        Ok(
+                        let file = external_config::save(path.clone(), request).await?;
+                        let recent =
                             tokio::task::spawn_blocking(move || history::update(&path, true))
                                 .await
-                                .is_ok_and(|r| r.is_ok()),
-                        )
+                                .ok()
+                                .and_then(Result::ok);
+                        Ok(Saved { file, recent })
                     },
                     |r| Message::ExternalConfig(Editor::Saved(r)),
                 );

@@ -30,5 +30,5 @@ external-write-error = Could not write the file. Your edits are still in the edi
 external-auth-error = Could not obtain write permission. Your edits are still in the editor.
 external-picker-error = Could not choose a local file through the system dialog. You can enter the path manually.
 external-history-error = Could not load or update the path history
-external-saved-history-error = File saved. Could not update the path history. Click Open to reopen the file.
+external-saved-history-error = File saved. Could not update the path history.
 external-invalid-env = Only files with single-line NAME=value assignments can be saved
