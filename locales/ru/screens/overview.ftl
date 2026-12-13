@@ -36,6 +36,7 @@ overview-rebuild-step-authorize = Запрос прав для применен�
 overview-rebuild-step-build = Сборка конфигурации
 overview-rebuild-download = { $status } ↓ { $done } { overview-rebuild-download-unit }
 overview-rebuild-download-total = { $status } ↓ { $done } / { $total } { overview-rebuild-download-unit }
+overview-rebuild-download-speed = { $progress } · { $speed } { overview-rebuild-download-unit }/с
 overview-rebuild-download-unit = { $unit ->
     [bytes] Б
     [kib] КиБ

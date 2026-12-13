@@ -227,13 +227,25 @@ async fn configuration_build_notice_is_visible_over_settings_only_during_build()
             assert!((0.0..32.0).contains(&bounds.x));
             assert!(bounds.y + bounds.height > size.height - 32.0);
 
-            for (total, notice) in [
-                (None, "Сборка конфигурации… ↓ 30 МиБ"),
-                (Some(300 << 20), "Сборка конфигурации… ↓ 30 / 300 МиБ"),
+            for (total, bytes_per_second, notice) in [
+                (None, None, "Сборка конфигурации… ↓ 30 МиБ"),
+                (Some(300 << 20), None, "Сборка конфигурации… ↓ 30 / 300 МиБ"),
+                (
+                    None,
+                    Some(512 << 10),
+                    "Сборка конфигурации… ↓ 30 МиБ · 512 КиБ/с",
+                ),
+                (
+                    Some(300 << 20),
+                    Some(25 << 19),
+                    "Сборка конфигурации… ↓ 30 / 300 МиБ · 12,5 МиБ/с",
+                ),
+                (None, Some(0), "Сборка конфигурации… ↓ 30 МиБ · 0 Б/с"),
             ] {
                 let progress = rebuild::DownloadProgress {
                     downloaded: 30 << 20,
                     total,
+                    bytes_per_second,
                 };
                 let _ = app.update(Message::Rebuild(rebuild::Event::DownloadProgress(Some(
                     progress,

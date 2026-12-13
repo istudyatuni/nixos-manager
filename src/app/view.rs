@@ -97,27 +97,40 @@ impl App {
         let Some(progress) = run.download.filter(|_| !run.interrupting) else {
             return Some(status);
         };
-        let (unit, divisor) = match progress.total.unwrap_or(progress.downloaded) {
+        let unit_for = |bytes: u64| match bytes {
             0..1024 => ("bytes", 1),
             1024..1_048_576 => ("kib", 1 << 10),
             1_048_576..1_073_741_824 => ("mib", 1 << 20),
             _ => ("gib", 1 << 30),
         };
-        let amount = |bytes| {
+        let (unit, divisor) = unit_for(progress.total.unwrap_or(progress.downloaded));
+        let amount = |bytes, divisor| {
             self.i18n
                 .decimal((bytes as f64 * 10.0 / divisor as f64).round() / 10.0)
         };
         let mut args = FluentArgs::new();
         args.set("status", status);
         args.set("unit", unit);
-        args.set("done", amount(progress.downloaded));
+        args.set("done", amount(progress.downloaded, divisor));
         let key = if let Some(total) = progress.total {
-            args.set("total", amount(total));
+            args.set("total", amount(total, divisor));
             "overview-rebuild-download-total"
         } else {
             "overview-rebuild-download"
         };
-        Some(self.i18n.with_args(key, &args))
+        let notice = self.i18n.with_args(key, &args);
+        let Some(speed) = progress.bytes_per_second else {
+            return Some(notice);
+        };
+        let (unit, divisor) = unit_for(speed);
+        let mut args = FluentArgs::new();
+        args.set("progress", notice);
+        args.set("speed", amount(speed, divisor));
+        args.set("unit", unit);
+        Some(
+            self.i18n
+                .with_args("overview-rebuild-download-speed", &args),
+        )
     }
 
     fn overview_view(&self) -> Element<'_, Message> {

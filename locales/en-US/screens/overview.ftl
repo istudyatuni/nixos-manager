@@ -36,6 +36,7 @@ overview-rebuild-step-authorize = Requesting permission to apply the configurati
 overview-rebuild-step-build = Building the configuration
 overview-rebuild-download = { $status } ↓ { $done } { overview-rebuild-download-unit }
 overview-rebuild-download-total = { $status } ↓ { $done } / { $total } { overview-rebuild-download-unit }
+overview-rebuild-download-speed = { $progress } · { $speed } { overview-rebuild-download-unit }/s
 overview-rebuild-download-unit = { $unit ->
     [bytes] B
     [kib] KiB

@@ -1,4 +1,9 @@
-use std::{collections::HashMap, io, sync::LazyLock, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    io,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
 use regex::Regex;
 use serde_json::Value;
@@ -22,6 +27,44 @@ const INFO_LEVEL: u64 = 3;
 pub struct DownloadProgress {
     pub downloaded: u64,
     pub total: Option<u64>,
+    pub bytes_per_second: Option<u64>,
+}
+
+#[derive(Default)]
+struct DownloadSpeed {
+    samples: VecDeque<(Duration, u64)>,
+    next_update: Duration,
+    bytes_per_second: Option<u64>,
+}
+
+impl DownloadSpeed {
+    const WINDOW: Duration = Duration::from_secs(3);
+    const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
+
+    fn sample(&mut self, now: Duration, downloaded: u64) -> Option<u64> {
+        while self
+            .samples
+            .front()
+            .is_some_and(|&(at, _)| now - at > Self::WINDOW)
+        {
+            self.samples.pop_front();
+        }
+        self.samples.push_back((now, downloaded));
+        let (start, initial) = self.samples[0];
+        if start == now {
+            self.next_update = now + Self::UPDATE_INTERVAL;
+            self.bytes_per_second = None;
+        } else if now >= self.next_update {
+            let elapsed = (now - start).as_secs_f64();
+            self.bytes_per_second = Some(((downloaded - initial) as f64 / elapsed).round() as u64);
+            // keep the 500 ms cadence across the 150 ms progress ticks
+            self.next_update += Self::UPDATE_INTERVAL;
+            if self.next_update <= now {
+                self.next_update = now + Self::UPDATE_INTERVAL;
+            }
+        }
+        self.bytes_per_second
+    }
 }
 
 #[derive(Default)]
@@ -29,15 +72,21 @@ struct Downloads {
     // Each progress record replaces the previous byte counts for its transfer.
     transfers: HashMap<u64, (u64, u64)>,
     completed: u64,
+    speed: DownloadSpeed,
     // A worker can announce the size of downloads that have yet to start.
     expected_by_worker: HashMap<u64, u64>,
 }
 
 impl Downloads {
-    fn snapshot(&self) -> Option<DownloadProgress> {
+    fn snapshot(&mut self, now: Duration) -> Option<DownloadProgress> {
         let planned: u64 = self.expected_by_worker.values().sum();
-        if self.transfers.is_empty() && planned <= self.completed {
-            return None;
+        if self.transfers.is_empty() {
+            self.speed = DownloadSpeed::default();
+            return (planned > self.completed).then_some(DownloadProgress {
+                downloaded: self.completed,
+                total: Some(planned),
+                bytes_per_second: None,
+            });
         }
         let mut downloaded = self.completed;
         let mut expected = self.completed;
@@ -52,7 +101,9 @@ impl Downloads {
         } else {
             planned
         };
+        let bytes_per_second = self.speed.sample(now, downloaded);
         (downloaded > 0 || total > 0).then_some(DownloadProgress {
+            bytes_per_second,
             downloaded,
             total: (total > 0 && total >= downloaded).then_some(total),
         })
@@ -74,7 +125,7 @@ impl Downloads {
                 if record["type"].as_u64() == Some(FILE_TRANSFER)
                     && text.starts_with("downloading ")
                 {
-                    self.transfers.insert(record["id"].as_u64()?, (0, 0));
+                    self.transfers.entry(record["id"].as_u64()?).or_default();
                 }
                 (visible && !text.is_empty()).then(|| format!("{text}..."))
             }
@@ -91,7 +142,13 @@ impl Downloads {
                 let fields = &record["fields"];
                 match record["type"].as_u64()? {
                     PROGRESS => {
-                        *self.transfers.get_mut(&id)? = (fields[0].as_u64()?, fields[1].as_u64()?);
+                        let transfer = self.transfers.get_mut(&id)?;
+                        let (done, size) = (fields[0].as_u64()?, fields[1].as_u64()?);
+                        // a retry may restart one counter while other downloads keep advancing
+                        if done < transfer.0 {
+                            self.speed = DownloadSpeed::default();
+                        }
+                        *transfer = (done, size);
                         None
                     }
                     SET_EXPECTED if fields[0].as_u64() == Some(FILE_TRANSFER) => {
@@ -122,6 +179,7 @@ pub(super) async fn read<F: Future<Output = ()>>(
 ) -> io::Result<()> {
     let mut downloads = Downloads::default();
     let mut displayed = None;
+    let started = Instant::now();
     let mut refresh = time::interval(Duration::from_millis(150));
     refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut line = Vec::new();
@@ -141,7 +199,7 @@ pub(super) async fn read<F: Future<Output = ()>>(
                 line.clear();
             }
             _ = refresh.tick() => {
-                let progress = downloads.snapshot();
+                let progress = downloads.snapshot(started.elapsed());
                 if displayed != progress {
                     emit(Event::DownloadProgress(progress)).await;
                     displayed = progress;
@@ -157,6 +215,63 @@ mod tests {
     use tokio::sync::mpsc;
 
     #[test]
+    fn speed_uses_elapsed_time_and_decays_over_three_seconds_without_new_bytes() {
+        let mut speed = DownloadSpeed::default();
+        for (ms, downloaded, expected) in [
+            (0, 0, None),
+            (450, 450, None),
+            (600, 600, Some(1000)),
+            (900, 1200, Some(1000)),
+            (1050, 1260, Some(1200)),
+        ] {
+            assert_eq!(
+                speed.sample(Duration::from_millis(ms), downloaded),
+                expected
+            );
+        }
+
+        let mut speed = DownloadSpeed::default();
+        for step in 0..=12 {
+            let time = Duration::from_millis(step * 500);
+            let downloaded = step.min(6) * 6000;
+            let expected = (step > 0).then_some((12 - step).min(6) * 2000);
+            assert_eq!(speed.sample(time, downloaded), expected);
+        }
+        assert_eq!(speed.sample(Duration::from_secs(10), 50_000), None);
+    }
+
+    #[test]
+    fn speed_tracks_parallel_transfers_and_resets_on_retry_and_between_batches() {
+        let mut downloads = Downloads::default();
+        let speed = |downloads: &mut Downloads, ms| {
+            downloads
+                .snapshot(Duration::from_millis(ms))
+                .unwrap()
+                .bytes_per_second
+        };
+        downloads.consume(br#"@nix {"action":"result","id":9,"type":106,"fields":[101,1000]}"#);
+        assert_eq!(speed(&mut downloads, 0), None);
+        downloads.consume(br#"@nix {"action":"start","id":1,"type":101,"text":"downloading 'a'"}"#);
+        downloads.consume(br#"@nix {"action":"start","id":2,"type":101,"text":"downloading 'b'"}"#);
+        assert_eq!(speed(&mut downloads, 1000), None);
+        downloads.consume(br#"@nix {"action":"result","id":1,"type":105,"fields":[100,500,0,0]}"#);
+        downloads.consume(br#"@nix {"action":"result","id":2,"type":105,"fields":[50,0,0,0]}"#);
+        downloads.consume(br#"@nix {"action":"result","id":9,"type":106,"fields":[101,2000]}"#);
+        assert_eq!(speed(&mut downloads, 1500), Some(300));
+
+        downloads.consume(br#"@nix {"action":"result","id":1,"type":105,"fields":[200,500,0,0]}"#);
+        downloads.consume(br#"@nix {"action":"result","id":2,"type":105,"fields":[10,0,0,0]}"#);
+        assert_eq!(speed(&mut downloads, 2000), None);
+        downloads.consume(br#"@nix {"action":"stop","id":1}"#);
+        downloads.consume(br#"@nix {"action":"result","id":2,"type":105,"fields":[110,0,0,0]}"#);
+        assert_eq!(speed(&mut downloads, 2500), Some(200));
+        downloads.consume(br#"@nix {"action":"stop","id":2}"#);
+        assert_eq!(speed(&mut downloads, 3000), None);
+        downloads.consume(br#"@nix {"action":"start","id":3,"type":101,"text":"downloading 'c'"}"#);
+        assert_eq!(speed(&mut downloads, 4000), None);
+    }
+
+    #[test]
     fn counts_parallel_downloads_and_worker_estimates_without_double_counting() {
         let mut downloads = Downloads::default();
         for line in [
@@ -170,23 +285,29 @@ mod tests {
         ] {
             assert!(downloads.consume(line.as_bytes()).is_none());
         }
-        let expected = |downloaded, total| Some(DownloadProgress { downloaded, total });
-        assert_eq!(downloads.snapshot(), expected(25, None));
+        let expected = |downloaded, total| {
+            Some(DownloadProgress {
+                downloaded,
+                total,
+                bytes_per_second: None,
+            })
+        };
+        assert_eq!(downloads.snapshot(Duration::ZERO), expected(25, None));
         downloads.consume(br#"@nix {"action":"result","id":2,"type":105,"fields":[12,50,0,0]}"#);
-        assert_eq!(downloads.snapshot(), expected(32, Some(150)));
+        assert_eq!(downloads.snapshot(Duration::ZERO), expected(32, Some(150)));
         for size in [250, 300] {
             let line =
                 format!(r#"@nix {{"action":"result","id":4,"type":106,"fields":[101,{size}]}}"#);
             downloads.consume(line.as_bytes());
-            assert_eq!(downloads.snapshot(), expected(32, Some(size)));
+            assert_eq!(downloads.snapshot(Duration::ZERO), expected(32, Some(size)));
         }
         downloads.consume(br#"@nix {"action":"result","id":1,"type":105,"fields":[100,100,0,0]}"#);
         downloads.consume(br#"@nix {"action":"stop","id":1}"#);
-        assert_eq!(downloads.snapshot(), expected(112, Some(300)));
+        assert_eq!(downloads.snapshot(Duration::ZERO), expected(112, Some(300)));
         downloads.consume(br#"@nix {"action":"stop","id":4}"#);
-        assert_eq!(downloads.snapshot(), expected(112, Some(150)));
+        assert_eq!(downloads.snapshot(Duration::ZERO), expected(112, Some(150)));
         downloads.consume(br#"@nix {"action":"stop","id":2}"#);
-        assert_eq!(downloads.snapshot(), None);
+        assert_eq!(downloads.snapshot(Duration::ZERO), None);
     }
 
     #[tokio::test]
@@ -206,7 +327,8 @@ mod tests {
                 updates.recv().await,
                 Some(Event::DownloadProgress(Some(DownloadProgress {
                     downloaded: 31_457_280,
-                    total: Some(314_572_800)
+                    total: Some(314_572_800),
+                    bytes_per_second: None,
                 })))
             ));
             writer
