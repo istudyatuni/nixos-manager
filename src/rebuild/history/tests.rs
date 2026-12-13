@@ -60,6 +60,64 @@ fn build_source(branch: &str, revision: &str) -> Source {
 }
 
 #[test]
+fn shared_store_paths_sort_by_system_generation_alongside_app_builds() {
+    let date = |day| DateTime::UNIX_EPOCH + chrono::Duration::days(day);
+    let mut dates = BTreeMap::from([(1, date(1)), (2, date(2)), (3, date(3))]);
+    let system = |number| {
+        let mut target = Target::new(Path::new(&format!("system-{number}")));
+        target.system.generations.push(number);
+        target
+    };
+    let with_build = |mut target: Target, source, day| {
+        let pending = PendingBuild {
+            id: format!("gen-{day}"),
+            source,
+            started_at: date(day),
+        };
+        let root = pending.gc_root().unwrap();
+        target
+            .builds
+            .push(pending.complete(root, target.store_path.clone(), date(day)));
+        target
+    };
+    let mut active = system(0);
+    active.system.active = true;
+    let app = with_build(
+        Target::new(Path::new("app")),
+        build_source("main", "abc"),
+        5,
+    );
+    let imported = with_build(
+        Target::new(Path::new("imported")),
+        Source::Imported {
+            discovered_at: date(4),
+        },
+        4,
+    );
+    let shared = with_build(system(2), build_source("main", "def"), 7);
+    let mut targets = [system(1), shared, app, system(3), active, imported];
+
+    let mut sorted_paths = |dates: &BTreeMap<_, _>| {
+        sort_targets(&mut targets, dates);
+        targets.each_ref().map(|target| target.store_path.clone())
+    };
+    let app_first = [
+        "system-0", "app", "imported", "system-3", "system-2", "system-1",
+    ]
+    .map(PathBuf::from);
+    assert_eq!(sorted_paths(&dates), app_first);
+    dates.insert(3, date(6));
+    assert_eq!(
+        sorted_paths(&dates),
+        [
+            "system-0", "system-3", "app", "imported", "system-2", "system-1"
+        ]
+        .map(PathBuf::from)
+    );
+    assert_eq!(sorted_paths(&BTreeMap::new()), app_first);
+}
+
+#[test]
 fn new_build_roots_use_the_branch_and_commit_in_a_single_path_component() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let mut session = Session::open_in(temp.path(), &temp.path().join("auto"))?;

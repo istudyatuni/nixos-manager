@@ -1,4 +1,5 @@
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, HashSet},
     fs::{self, File},
     io,
@@ -509,24 +510,14 @@ impl History {
             })
             .map(|operation| operation.target.clone());
         let mut targets: Vec<_> = targets.into_values().collect();
-        targets.sort_by(|a, b| {
-            (
-                b.system.active,
-                b.builds.first().and_then(|build| build.built_at),
-                b.system.generations.first(),
-            )
-                .cmp(&(
-                    a.system.active,
-                    a.builds.first().and_then(|build| build.built_at),
-                    a.system.generations.first(),
-                ))
-        });
+        let generation_dates = generation_dates
+            .into_iter()
+            .map(|(number, date)| (number, DateTime::from(date)))
+            .collect();
+        sort_targets(&mut targets, &generation_dates);
         Snapshot {
             targets,
-            generation_dates: generation_dates
-                .into_iter()
-                .map(|(number, date)| (number, DateTime::from(date)))
-                .collect(),
+            generation_dates,
             quick_rollback,
             unavailable: false,
             switch_boot_target,
@@ -555,6 +546,20 @@ impl History {
             previous_operation: latest.started_at,
         })
     }
+}
+
+fn sort_targets(targets: &mut [Target], generation_dates: &BTreeMap<u64, DateTime<Utc>>) {
+    targets.sort_by_key(|target| {
+        let generation = target.system.generations.first().copied();
+        let date = match generation {
+            Some(number) => generation_dates.get(&number).copied(),
+            None => target.builds.first().and_then(|build| match build.source {
+                Source::Built { .. } => build.built_at,
+                Source::Imported { discovered_at } => Some(discovered_at),
+            }),
+        };
+        Reverse((target.system.active, date, generation))
+    });
 }
 
 pub async fn snapshot() -> Snapshot {
