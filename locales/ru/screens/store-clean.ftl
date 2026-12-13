@@ -1,7 +1,9 @@
 store-maintenance-title = Управление хранилищем
 store-disk-usage = Занято на диске: { $used } / { $total }
 store-disk-usage-percent = Занято на диске { $percent }%: { $used } / { $total }
+store-disk-available = Свободно: { $available }
 store-disk-loading = Занято на диске: …
+store-disk-available-loading = Свободно: …
 store-disk-unavailable = Не удалось определить объём диска.
 store-disk-help = Занятое место и общий объём файловой системы, где находится /nix/store
 store-clean-title = Очистка

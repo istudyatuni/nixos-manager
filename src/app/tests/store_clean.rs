@@ -83,6 +83,12 @@ async fn disk_usage_percentage_uses_the_local_decimal_separator_and_rounding_thr
             .perform(text_editor::Action::SelectAll)
             .unwrap();
         assert!(!label.contains('%'));
+        let available = app
+            .store_maintenance
+            .disk_available
+            .as_mut()
+            .and_then(|label| label.perform(text_editor::Action::SelectAll));
+        assert_eq!(available.as_deref(), usage.map(|_| "Свободно: 0 МиБ"));
     }
 }
 
@@ -102,19 +108,33 @@ async fn disk_usage_refreshes_after_store_changes_and_ignores_older_reads() {
     let labels = layout(&mut app.view(), &renderer, size).2;
     let help = labels.bounds(icon::glyph("help"));
     assert!(help.y < labels.bounds("Очистка").y);
-    assert!(
-        labels
-            .focusables
-            .iter()
-            .any(|bounds| (bounds.center_y() - help.center_y()).abs() < 1.0
-                && bounds.x + bounds.width <= help.x)
-    );
+    let used = labels
+        .focusables
+        .iter()
+        .find(|bounds| {
+            (bounds.center_y() - help.center_y()).abs() < 1.0 && bounds.x + bounds.width <= help.x
+        })
+        .expect("disk usage label");
+    assert!(labels.focusables.iter().any(|bounds| {
+        bounds.x == used.x
+            && bounds.y >= used.y + used.height
+            && bounds.y + bounds.height <= labels.bounds("Очистка").y
+    }));
     assert_eq!(
         app.store_maintenance
             .disk_usage
             .perform(text_editor::Action::SelectAll)
             .as_deref(),
         Some("Занято на диске 33%: 512 МиБ / 1,5 ГиБ")
+    );
+    assert_eq!(
+        app.store_maintenance
+            .disk_available
+            .as_mut()
+            .unwrap()
+            .perform(text_editor::Action::SelectAll)
+            .as_deref(),
+        Some("Свободно: 1 ГиБ")
     );
 
     for (operation, outcome, expected_tasks) in [
@@ -139,6 +159,7 @@ async fn disk_usage_refreshes_after_store_changes_and_ignores_older_reads() {
             .as_deref(),
         Some("Не удалось определить объём диска.")
     );
+    assert!(app.store_maintenance.disk_available.is_none());
     assert!(!app.is_busy());
 }
 

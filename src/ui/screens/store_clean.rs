@@ -24,11 +24,13 @@ pub enum Message {
     Start(Operation),
     Cancel(Operation),
     SelectDiskUsage(text_editor::Action),
+    SelectDiskAvailable(text_editor::Action),
 }
 
 pub struct State {
     pub active: Option<Run>,
     pub disk_usage: selectable_text::Label,
+    pub disk_available: Option<selectable_text::Label>,
     disk_percent: Option<f64>,
     cleanup_result: Option<(Operation, Outcome)>,
     optimisation_result: Option<Outcome>,
@@ -39,6 +41,7 @@ impl Default for State {
         Self {
             active: None,
             disk_usage: selectable_text::Label::new(16),
+            disk_available: None,
             disk_percent: None,
             cleanup_result: None,
             optimisation_result: None,
@@ -120,6 +123,10 @@ impl State {
         ]
         .align_y(Center)
         .spacing(spacing::SM);
+        let available = self
+            .disk_available
+            .as_ref()
+            .map(|label| label.view(colors::TEXT, Message::SelectDiskAvailable));
         let meter = self.disk_percent.map(|percent| {
             container(
                 progress_bar(0.0..=100.0, percent as f32)
@@ -128,12 +135,21 @@ impl State {
             )
             .padding([0.0, spacing::MD])
         });
-        column![label, meter].spacing(spacing::XL).into()
+        column![column![label, available].spacing(spacing::SM), meter]
+            .spacing(spacing::XL)
+            .into()
     }
 
     pub fn disk_usage_loading(&mut self, i18n: &I18n) {
         self.disk_percent = None;
         self.disk_usage.set_text(&i18n.text("store-disk-loading"));
+        self.set_disk_available(&i18n.text("store-disk-available-loading"));
+    }
+
+    fn set_disk_available(&mut self, text: &str) {
+        self.disk_available
+            .get_or_insert_with(|| selectable_text::Label::new(16))
+            .set_text(text);
     }
 
     pub fn disk_usage_loaded(&mut self, i18n: &I18n, usage: Option<DiskUsage>) {
@@ -145,6 +161,7 @@ impl State {
                 let mut args = FluentArgs::new();
                 args.set("used", format_size(i18n, usage.used));
                 args.set("total", format_size(i18n, usage.total));
+                args.set("available", format_size(i18n, usage.total - usage.used));
                 let key = if let Some(percent) = self.disk_percent {
                     let rounded = if percent < 0.1 {
                         0.0
@@ -158,11 +175,18 @@ impl State {
                 } else {
                     "store-disk-usage"
                 };
-                // Omit Fluent's invisible isolation marks from the clipboard text.
-                i18n.with_args(key, &args)
-                    .replace(['\u{2068}', '\u{2069}'], "")
+                // omit Fluent's invisible isolation marks from the clipboard text
+                let label = |key| {
+                    i18n.with_args(key, &args)
+                        .replace(['\u{2068}', '\u{2069}'], "")
+                };
+                self.set_disk_available(&label("store-disk-available"));
+                label(key)
             }
-            None => i18n.text("store-disk-unavailable"),
+            None => {
+                self.disk_available = None;
+                i18n.text("store-disk-unavailable")
+            }
         };
         self.disk_usage.set_text(&label);
     }

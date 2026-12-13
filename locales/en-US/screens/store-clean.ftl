@@ -1,7 +1,9 @@
 store-maintenance-title = Store Management
 store-disk-usage = Disk usage: { $used } / { $total }
 store-disk-usage-percent = Disk usage { $percent }%: { $used } / { $total }
+store-disk-available = Free: { $available }
 store-disk-loading = Disk usage: …
+store-disk-available-loading = Free: …
 store-disk-unavailable = Could not read disk usage.
 store-disk-help = Used space and total capacity of the filesystem containing /nix/store
 store-clean-title = Cleanup

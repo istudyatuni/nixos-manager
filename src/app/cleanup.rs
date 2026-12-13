@@ -40,6 +40,14 @@ impl App {
                     .perform(action)
                     .map_or_else(Task::none, clipboard::write_primary);
             }
+            Action::SelectDiskAvailable(action) => {
+                return self
+                    .store_maintenance
+                    .disk_available
+                    .as_mut()
+                    .and_then(|label| label.perform(action))
+                    .map_or_else(Task::none, clipboard::write_primary);
+            }
             Action::Cancel(operation) => {
                 if let Some(run) = self.store_maintenance.active_run(operation) {
                     run.interrupt();
