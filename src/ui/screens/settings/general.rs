@@ -1,4 +1,7 @@
-use std::{fmt, num::NonZeroU32};
+use std::{
+    fmt,
+    num::{NonZeroU32, NonZeroUsize},
+};
 
 use fluent_bundle::FluentArgs;
 use iced::{
@@ -24,6 +27,106 @@ const FIELD_WIDTH: f32 = 176.0;
 const ARROW_WIDTH: f32 = 34.0;
 
 impl State {
+    pub(super) fn general_inputs_invalid(&self) -> bool {
+        self.log_line_limit_invalid()
+            || self.log_retention_invalid()
+            || self.notification_minutes_invalid()
+    }
+
+    fn log_line_limit_invalid(&self) -> bool {
+        parse_log_line_limit(&self.log_line_limit_input).is_none()
+    }
+
+    pub(super) fn log_retention(&self, kind: LogKind) -> (LogRetention, &str) {
+        match kind {
+            LogKind::Regular => (self.draft.log_retention, &self.log_retention_days_input),
+            LogKind::Empty => (
+                self.draft.empty_log_retention,
+                &self.empty_log_retention_days_input,
+            ),
+        }
+    }
+
+    fn log_retention_mut(&mut self, kind: LogKind) -> (&mut LogRetention, &mut String) {
+        match kind {
+            LogKind::Regular => (
+                &mut self.draft.log_retention,
+                &mut self.log_retention_days_input,
+            ),
+            LogKind::Empty => (
+                &mut self.draft.empty_log_retention,
+                &mut self.empty_log_retention_days_input,
+            ),
+        }
+    }
+
+    fn log_retention_invalid(&self) -> bool {
+        [LogKind::Regular, LogKind::Empty].into_iter().any(|kind| {
+            let (retention, input) = self.log_retention(kind);
+            matches!(retention, LogRetention::Custom(_)) && input.parse::<NonZeroU32>().is_err()
+        })
+    }
+
+    fn notification_minutes(&self) -> Option<NonZeroU32> {
+        self.notification_minutes_input.parse().ok()
+    }
+
+    pub(super) fn notification_minutes_invalid(&self) -> bool {
+        matches!(
+            self.draft.notification_threshold,
+            NotificationThreshold::Custom(_)
+        ) && self.notification_minutes().is_none()
+    }
+
+    pub(super) fn change_log_line_limit(&mut self, value: String) {
+        if let Some(limit) = parse_log_line_limit(&value) {
+            self.draft.log_line_limit = limit;
+        }
+        self.log_line_limit_input = value;
+    }
+
+    pub(super) fn change_log_retention(&mut self, kind: LogKind, retention: LogRetention) {
+        self.duration_menu = None;
+        *self.log_retention_mut(kind).0 = retention;
+    }
+
+    pub(super) fn change_log_retention_days(&mut self, kind: LogKind, value: String) {
+        let (retention, input) = self.log_retention_mut(kind);
+        if let Ok(days) = value.parse() {
+            *retention = LogRetention::Custom(days);
+        }
+        *input = value;
+    }
+
+    pub(super) fn change_notification_minutes(&mut self, value: String) {
+        self.notification_minutes_input = value;
+        if let Some(minutes) = self.notification_minutes() {
+            self.draft.notification_threshold = NotificationThreshold::Custom(minutes);
+        }
+    }
+
+    pub(super) fn edit_custom_duration(&mut self, field: DurationField) {
+        self.duration_menu = None;
+        match field {
+            DurationField::Retention(kind) => {
+                let (retention, input) = self.log_retention_mut(kind);
+                if !matches!(retention, LogRetention::Custom(_)) {
+                    let days = custom_retention_days(*retention);
+                    *retention = LogRetention::Custom(days);
+                    *input = days.to_string();
+                }
+            }
+            DurationField::Notifications => {
+                let threshold = &mut self.draft.notification_threshold;
+                if !matches!(threshold, NotificationThreshold::Custom(_)) {
+                    let minutes = threshold.minutes().unwrap_or(NonZeroU32::MIN);
+                    *threshold = NotificationThreshold::Custom(minutes);
+                    self.notification_minutes_input = minutes.to_string();
+                }
+            }
+        }
+    }
+
     pub(super) fn general_form<'a>(
         &'a self,
         i18n: &'a I18n,
@@ -358,4 +461,20 @@ fn setting_row(label: String, control: Element<'_, Message>) -> Row<'_, Message>
     row![text(label).size(14), space().width(Fill), control,]
         .align_y(Center)
         .spacing(spacing::LG)
+}
+
+pub(super) fn custom_retention_days(retention: LogRetention) -> NonZeroU32 {
+    retention
+        .days()
+        .or_else(|| LogRetention::Year.days())
+        .and_then(NonZeroU32::new)
+        .unwrap_or(NonZeroU32::MIN)
+}
+
+fn parse_log_line_limit(input: &str) -> Option<NonZeroUsize> {
+    input
+        .trim()
+        .parse()
+        .ok()
+        .filter(|&limit| limit >= MIN_LOG_LINE_LIMIT)
 }
